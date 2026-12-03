@@ -1,0 +1,1 @@
+{"manifestVersion":1,"id":"org.blink.browser","name":"Browser Console","version":"0.1.0","entry":"index.html","permissions":[],"commands":["webconsole"]}
