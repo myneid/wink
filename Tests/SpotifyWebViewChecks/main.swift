@@ -5,7 +5,7 @@ app.setActivationPolicy(.accessory)
 let menu = PluginsMenuController()
 menu.menuNeedsUpdate(menu.menu)
 precondition(menu.menu.items.contains { $0.title == "Spotify" })
-let package = try PluginPackage(root: Bundle.main.resourceURL!.appendingPathComponent("Plugins/org.blink.spotify"))
+
 // Exercise the actual Apps-menu launch path alongside a terminal-compatible host.
 let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -39,7 +39,7 @@ func check() {
     return true;
     """, arguments: [:], in: nil, in: .page) { result in
     if case .success(let value) = result, (value as? Bool) == true {
-      print("PASS: bundled Spotify menu, real WebView UI, capability, status and request allowlist (no network/login)")
+      print("PASS: installed, signed Spotify menu, real WebView UI, capability, status and request allowlist (no network/login)")
       if CommandLine.arguments.contains("--streaming-probe") {
         web.callAsyncJavaScript("""
           await loadStreamingSDK();

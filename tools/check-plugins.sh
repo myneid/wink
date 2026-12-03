@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 node Tests/SpotifyDefaultsChecks.cjs
 node Tests/SpotifyBrowsingChecks.cjs
 CHECK_DIR=$(mktemp -d /tmp/wink-plugin-checks.XXXXXX)
+export WINK_TEST_PLUGINS_DIR="$CHECK_DIR/profile/Plugins"
+mkdir -p "$WINK_TEST_PLUGINS_DIR"
+swiftc Sources/PluginPackage.swift Tests/OfficialPackageChecks/main.swift -o "$CHECK_DIR/signed-packages"
+"$CHECK_DIR/signed-packages" plugins/catalog.json
 swiftc -D WINK_TESTING Sources/DatabaseURL.swift Tests/DatabaseURLChecks.swift -o "$CHECK_DIR/database-url"
 # Talks to MySQL only when WINK_TEST_MYSQL=host:port is set (and WINK_TEST_SSH=alias for tunnels).
 swiftc -D WINK_TESTING -parse-as-library Sources/PluginPackage.swift Sources/DatabaseURL.swift Sources/MySQLClient.swift Sources/DatabaseBridge.swift Sources/DatabaseWorkbench.swift Tests/DatabaseWorkbenchChecks.swift -o "$CHECK_DIR/database-bridge"
@@ -18,9 +22,12 @@ swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/PluginInstaller.swift
 swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/SpotifyService.swift Tests/SpotifyChecks.swift -o "$CHECK_DIR/spotify"
 "$CHECK_DIR/spotify"
 mkdir -p "$CHECK_DIR/SpotifyChecks.app/Contents/MacOS" "$CHECK_DIR/SpotifyChecks.app/Contents/Resources"
-cp -R Resources/Plugins "$CHECK_DIR/SpotifyChecks.app/Contents/Resources/"
+cp -R Resources/Plugins/org.blink.apps "$CHECK_DIR/SpotifyChecks.app/Contents/Resources/AppManager"
+cp Tests/fixtures/SpotifyRelease-0.4.2.cms "$CHECK_DIR/profile/SpotifyRelease.cms"
 swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/PluginInstaller.swift Sources/Plugins.swift Sources/SpotifyService.swift Sources/DatabaseURL.swift Sources/MySQLClient.swift Sources/DatabaseBridge.swift Sources/DatabaseWorkbench.swift Tests/SpotifyWebViewChecks/main.swift -o "$CHECK_DIR/SpotifyChecks.app/Contents/MacOS/SpotifyChecks"
 "$CHECK_DIR/SpotifyChecks.app/Contents/MacOS/SpotifyChecks"
+export WINK_TEST_PLUGINS_DIR="$CHECK_DIR/clean-profile/Plugins"
+mkdir -p "$WINK_TEST_PLUGINS_DIR"
 echo "Check binaries retained at $CHECK_DIR"
 
 swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/PluginInstaller.swift Sources/Plugins.swift Sources/SpotifyService.swift Sources/DatabaseURL.swift Sources/MySQLClient.swift Sources/DatabaseBridge.swift Sources/DatabaseWorkbench.swift Tests/AppsWebViewChecks/main.swift -o "$CHECK_DIR/SpotifyChecks.app/Contents/MacOS/SpotifyChecks"

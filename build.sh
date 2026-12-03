@@ -17,7 +17,9 @@ swiftc -O -swift-version 5 \
 lipo -create build/obj/Wink-arm64 build/obj/Wink-x86_64 -output "$APP/Contents/MacOS/Wink"
 
 cp Info.plist "$APP/Contents/"
-cp -R Resources/ "$APP/Contents/Resources/"
+# AppManager is host UI, not a discoverable plugin. Never copy plugin sources into the app.
+rsync -a --exclude '/Plugins/' Resources/ "$APP/Contents/Resources/"
+cp -R Resources/Plugins/org.blink.apps "$APP/Contents/Resources/AppManager"
 codesign --force --sign - "$APP"
 echo "Built $APP"
 

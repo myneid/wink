@@ -3,9 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 mac="$work/Probe.app/Contents/MacOS"
-plugins="$work/Probe.app/Contents/Resources/Plugins"
-mkdir -p "$mac" "$plugins"
-cp -R Resources/Plugins/org.blink.browser "$plugins/"
+mkdir -p "$mac"
 swiftc -D WINK_TESTING Sources/{PluginPackage,PluginInstaller,Plugins,SpotifyService,DatabaseURL,MySQLClient,DatabaseBridge,DatabaseWorkbench}.swift Tests/BrowserConsoleChecks/main.swift -o "$mac/probe"
 python3 - "$work/port" <<'PY' &
 from http.server import BaseHTTPRequestHandler,HTTPServer
@@ -23,4 +21,4 @@ PY
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 for _ in {1..50}; do [[ -s "$work/port" ]] && break; sleep 0.1; done
-"$mac/probe" "http://127.0.0.1:$(cat "$work/port")/"
+"$mac/probe" "http://127.0.0.1:$(cat "$work/port")/" plugins/packages/org.blink.browser-0.1.0.cms

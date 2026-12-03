@@ -19,7 +19,10 @@ struct PluginPackage {
   // A verified snapshot is immutable: WebKit never rereads unsigned HTML or JS.
   let signedFiles: [String: Data]?
   init(spotifyCMS bytes: Data, root: URL) throws {
-    let invalid = Failure.invalid("Invalid Spotify release signature or package")
+    try self.init(officialCMS: bytes, expectedID: "org.blink.spotify", root: root)
+  }
+  init(officialCMS bytes: Data, expectedID: String, root: URL) throws {
+    let invalid = Failure.invalid("Official package failed publisher or manifest verification")
     var decoder: CMSDecoder?
     guard !bytes.isEmpty, bytes.count <= 8*1024*1024, CMSDecoderCreate(&decoder) == noErr, let decoder,
           bytes.withUnsafeBytes({ CMSDecoderUpdateMessage(decoder, $0.baseAddress!, $0.count) }) == noErr,
@@ -33,8 +36,12 @@ struct PluginPackage {
     let files = try JSONDecoder().decode([String:Data].self, from: content as Data)
     guard let json = files["manifest.json"] else { throw invalid }
     manifest = try JSONDecoder().decode(PluginManifest.self, from: json)
-    guard manifest.manifestVersion == 1, manifest.id == "org.blink.spotify",
-          manifest.permissions == ["spotify"], manifest.entry == "index.html", files[manifest.entry] != nil,
+    guard manifest.manifestVersion == 1, manifest.id == expectedID, manifest.id != "org.blink.apps",
+          expectedID.range(of: #"^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$"#, options:.regularExpression) != nil,
+          !manifest.name.isEmpty, manifest.name.count <= 100,
+          Set(manifest.permissions).isSubset(of:["storage","database","spotify"]),
+          !manifest.permissions.contains("spotify") || expectedID == "org.blink.spotify",
+          manifest.entry.hasSuffix(".html"), files[manifest.entry] != nil,
           manifest.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options:.regularExpression) != nil else { throw invalid }
     self.root = root; signedFiles = files
   }
