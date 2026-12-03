@@ -16,6 +16,10 @@ import Foundation
     check(!SpotifyService.allowed(path: "/me/player/play", verb: "GET"))
     check(SpotifyService.allowed(path: "/me/player/play", verb: "PUT"))
     check(SpotifyService.allowed(path: "/me/player/queue", verb: "POST"))
+    for ack in ["", "OK", "true", "null"] {
+      check((try? SpotifyService.commandResult(Data(ack.utf8), verb:"PUT", path:"/me/player/shuffle")) is NSNull)
+    }
+    check((try? SpotifyService.commandResult(Data("OK".utf8), verb:"GET", path:"/me")) == nil)
     print("PASS: \(count) Spotify OAuth callback and endpoint boundary checks")
   }
 }
