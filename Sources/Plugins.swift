@@ -8,6 +8,7 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
   private var catalog: [CatalogEntry] = []
   private struct CatalogEntry: Decodable {
     let id, name, version: String
+    let repositoryURL: String?
     let url: URL
   }
   private var support: URL { pluginsFolder.deletingLastPathComponent() }
@@ -85,7 +86,7 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
             $0.url.scheme == "https" && ["raw.githubusercontent.com","github.com"].contains($0.url.host ?? "") && $0.url.user == nil && $0.url.password == nil })
       else { throw PluginPackage.Failure.invalid("Invalid official catalog") }
       catalog = entries
-      return entries.map { ["id":$0.id,"name":$0.name,"version":$0.version,"url":$0.url.absoluteString] }
+      return entries.map { ["id":$0.id,"name":$0.name,"version":$0.version,"url":$0.url.absoluteString,"repositoryURL":$0.repositoryURL.flatMap { (try? GitHubPluginSource($0)) != nil ? $0 : nil } ?? ""] }
     }
     if method == "apps.installOfficial", let id = args["id"] as? String, let entry = catalog.first(where:{ $0.id == id }) {
       guard !installing else { throw PluginPackage.Failure.invalid("Another install is in progress") }

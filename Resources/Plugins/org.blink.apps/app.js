@@ -32,8 +32,9 @@ function draw() {
     const info = document.createElement('div'); info.className = 'info'; info.textContent = `${app.name}  v${app.version}`;
     const source = document.createElement('small'); source.textContent = app.source; info.append(source); row.append(info);
     row.append(button('Open ↵', () => api.open(app.id)));
-    if (app.repositoryURL) {
-      const link = document.createElement('a'); link.href = app.repositoryURL;
+    const project = app.repositoryURL || (app.official && catalog.find(entry => entry.id === app.id)?.repositoryURL);
+    if (project) {
+      const link = document.createElement('a'); link.href = project;
       link.textContent = 'Open GitHub ↗'; link.rel = 'noopener noreferrer';
       link.setAttribute('aria-label', `Open ${app.name} project on GitHub`); row.append(link);
     }
@@ -57,7 +58,7 @@ async function reloadCatalog() {
     catalog = [];
     $('catalogStatus').textContent = 'Catalog unavailable: ' + (e.message || e) + '. Installed apps can still be opened.';
   }
-  drawCatalog();
+  draw();
 }
 // Fetching the remote catalog must never block opening a local app.
 async function refresh() { await reloadInstalled(); void reloadCatalog(); }

@@ -3,24 +3,28 @@
     "id": "org.blink.browser",
     "name": "Browser Console",
     "version": "0.1.0",
-    "url": "https://raw.githubusercontent.com/myneid/wink/main/plugins/packages/org.blink.browser-0.1.0.cms"
+    "url": "https://raw.githubusercontent.com/myneid/wink/main/plugins/packages/org.blink.browser-0.1.0.cms",
+    "repositoryURL": "https://github.com/myneid/wink/tree/main/Resources/Plugins/org.blink.browser"
   },
   {
     "id": "org.blink.database",
     "name": "Database Workbench",
     "version": "0.3.1",
-    "url": "https://raw.githubusercontent.com/myneid/wink/main/plugins/packages/org.blink.database-0.3.1.cms"
+    "url": "https://raw.githubusercontent.com/myneid/wink/main/plugins/packages/org.blink.database-0.3.1.cms",
+    "repositoryURL": "https://github.com/myneid/wink-database"
   },
   {
     "id": "org.blink.demo",
     "name": "Plugin Playground",
     "version": "1.0.0",
-    "url": "https://raw.githubusercontent.com/myneid/wink/main/plugins/packages/org.blink.demo-1.0.0.cms"
+    "url": "https://raw.githubusercontent.com/myneid/wink/main/plugins/packages/org.blink.demo-1.0.0.cms",
+    "repositoryURL": "https://github.com/myneid/wink/tree/main/Resources/Plugins/org.blink.demo"
   },
   {
     "id": "org.blink.spotify",
     "name": "Spotify",
     "version": "0.4.2",
-    "url": "https://github.com/myneid/wink-spotify/releases/download/v0.4.2/spotify.cms"
+    "url": "https://github.com/myneid/wink-spotify/releases/download/v0.4.2/spotify.cms",
+    "repositoryURL": "https://github.com/myneid/wink-spotify"
   }
 ]
