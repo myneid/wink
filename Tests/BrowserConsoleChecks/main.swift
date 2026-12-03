@@ -5,8 +5,9 @@ import WebKit
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let url = CommandLine.arguments[1]
-let root = Bundle.main.resourceURL!.appendingPathComponent("Plugins/org.blink.browser")
-let controller = PluginWindowController(package:try PluginPackage(root:root))
+let root = URL(fileURLWithPath:CommandLine.arguments[2])
+let package = try PluginPackage(officialCMS:Data(contentsOf:root), expectedID:"org.blink.browser", root:root)
+let controller = PluginWindowController(package:package)
 let views = controller.window!.contentView!.subviews.compactMap { $0 as? WKWebView }
 precondition(views.count == 2)
 let controls = views[1]

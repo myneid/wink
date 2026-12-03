@@ -3,21 +3,22 @@ import WebKit
 
 final class PluginsMenuController: NSObject, NSMenuDelegate {
   let menu = NSMenu(title: "Apps")
-  private static let databaseRepository = "https://github.com/myneid/wink-database"
   private var installing = false
   private var updates: [String: PreparedPlugin] = [:]
-  private var spotifyUpdate: (Data, PluginPackage)?
-  private var spotifyFile: URL { pluginsFolder.deletingLastPathComponent().appendingPathComponent("SpotifyRelease.cms") }
-  private func effective(_ package: PluginPackage) -> PluginPackage {
-    guard package.manifest.id == "org.blink.spotify",
-          let data = try? Data(contentsOf: spotifyFile),
-          let signed = try? PluginPackage(spotifyCMS: data, root: spotifyFile),
-          signed.manifest.version.compare(package.manifest.version, options:.numeric) == .orderedDescending else { return package }
-    return signed
+  private var catalog: [CatalogEntry] = []
+  private struct CatalogEntry: Decodable {
+    let id, name, version: String
+    let url: URL
   }
+  private var support: URL { pluginsFolder.deletingLastPathComponent() }
+  private var officialFolder: URL { support.appendingPathComponent("OfficialPlugins") }
+  private var legacySpotify: URL { support.appendingPathComponent("SpotifyRelease.cms") }
   private var windows: [PluginWindowController] = []
   private var pluginsFolder: URL {
-    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Wink/Plugins", isDirectory: true)
+    #if WINK_TESTING
+    if let path = ProcessInfo.processInfo.environment["WINK_TEST_PLUGINS_DIR"] { return URL(fileURLWithPath:path,isDirectory:true) }
+    #endif
+    return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Wink/Plugins", isDirectory: true)
   }
 
   override init() { super.init(); menu.delegate = self }
@@ -27,21 +28,7 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
     let manage = menu.addItem(withTitle: "Manage Apps…", action: #selector(manageApps), keyEquivalent: "")
     manage.target = self
     menu.addItem(.separator())
-    var packages: [String: PluginPackage] = [:]
-    let roots = [Bundle.main.resourceURL?.appendingPathComponent("Plugins"), pluginsFolder].compactMap { $0 }
-    for root in roots {
-      for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
-        do {
-          let package = try PluginPackage(root: folder)
-          guard packages[package.manifest.id] == nil else { continue }
-          packages[package.manifest.id] = effective(package)
-        } catch {
-          let item = menu.addItem(withTitle: "Invalid app: \(folder.lastPathComponent)", action: nil, keyEquivalent: "")
-          item.toolTip = error.localizedDescription
-        }
-      }
-    }
-    for package in packages.values.sorted(by: { $0.manifest.name < $1.manifest.name }) {
+    for package in packages() {
       let item = menu.addItem(withTitle: package.manifest.name, action: #selector(openApp(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = package
@@ -49,21 +36,23 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
     menu.addItem(.separator())
     let install = menu.addItem(withTitle: installing ? "Downloading App…" : "Install from GitHub…", action: installing ? nil : #selector(installFromGitHub), keyEquivalent: "")
     install.target = self
-    if packages["org.blink.database"] == nil {
-      let database = menu.addItem(withTitle: "Install Database Workbench…",
-        action: installing ? nil : #selector(installDatabaseWorkbench), keyEquivalent: "")
-      database.target = self
-    }
     let folder = menu.addItem(withTitle: "Open Apps Folder…", action: #selector(openFolder), keyEquivalent: "")
     folder.target = self
   }
 
   private func packages() -> [PluginPackage] {
     var result: [String: PluginPackage] = [:]
-    for root in [Bundle.main.resourceURL?.appendingPathComponent("Plugins"), pluginsFolder].compactMap({ $0 }) {
-      for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
-        if let package = try? PluginPackage(root: folder), result[package.manifest.id] == nil { result[package.manifest.id] = effective(package) }
-      }
+    let fm = FileManager.default
+    for folder in (try? fm.contentsOfDirectory(at:pluginsFolder, includingPropertiesForKeys:nil)) ?? [] {
+      if let p = try? PluginPackage(root:folder), p.manifest.id != "org.blink.apps" { result[p.manifest.id] = p }
+    }
+    var files = ((try? fm.contentsOfDirectory(at:officialFolder, includingPropertiesForKeys:nil)) ?? [])
+      .filter { $0.pathExtension == "cms" }.map { ($0.deletingPathExtension().lastPathComponent, $0) }
+    files.append(("org.blink.spotify",legacySpotify))
+    for (id,file) in files {
+      guard let data = try? Data(contentsOf:file), let p = try? PluginPackage(officialCMS:data,expectedID:id,root:file) else { continue }
+      if let old = result[id], old.signedFiles != nil, old.manifest.version.compare(p.manifest.version,options:.numeric) != .orderedAscending { continue }
+      result[id] = p
     }
     return result.values.sorted { $0.manifest.name < $1.manifest.name }
   }
@@ -73,7 +62,7 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: String]
   }
   @objc private func manageApps() {
-    guard let package = packages().first(where: { $0.manifest.id == "org.blink.apps" }) else { return }
+    guard let url = Bundle.main.resourceURL?.appendingPathComponent("AppManager"), let package = try? PluginPackage(root:url) else { return }
     let item = NSMenuItem(); item.representedObject = package; openApp(item)
   }
   @MainActor private func appsCall(_ method: String, _ args: [String: Any]) async throws -> Any {
@@ -81,44 +70,49 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
       return packages().filter { $0.manifest.id != "org.blink.apps" }.map { package -> [String: Any] in
         let installed = receipt(package)
         let pending = updates[package.manifest.id]
-        let bundledProjects = ["org.blink.spotify": "https://github.com/myneid/wink-spotify",
-                               "org.blink.demo": "https://github.com/myneid/wink/tree/main/Resources/Plugins/org.blink.demo"]
-        let repositoryURL = installed?["repository"].flatMap { try? GitHubPluginSource($0).repositoryURL }
-          ?? (installed == nil ? bundledProjects[package.manifest.id] : nil) ?? ""
         return ["id":package.manifest.id, "name":package.manifest.name, "version":package.manifest.version,
-                "source":package.signedFiles != nil ? "Official Spotify release" : (installed?["repository"] ?? "Bundled with Wink"), "repositoryURL":repositoryURL, "updatable":installed != nil || package.manifest.id == "org.blink.spotify",
-                "updateVersion":(package.manifest.id == "org.blink.spotify" ? spotifyUpdate?.1.manifest.version : pending?.package.manifest.version) ?? "", "permissions":package.manifest.permissions]
+                "official":package.signedFiles != nil, "source":package.signedFiles != nil ? "Official plugin" : (installed?["repository"] ?? "Local plugin"),
+                "repositoryURL":installed?["repository"] ?? "", "updatable":installed != nil,
+                "updateVersion":pending?.package.manifest.version ?? "", "permissions":package.manifest.permissions]
       }
+    }
+    if method == "apps.catalog" {
+      let url = URL(string:"https://raw.githubusercontent.com/myneid/wink/main/plugins/catalog.json")!
+      let data = try await download(url, limit:256*1024)
+      let entries = try JSONDecoder().decode([CatalogEntry].self,from:data)
+      guard entries.count <= 512, Set(entries.map(\.id)).count == entries.count,
+            entries.allSatisfy({ $0.id != "org.blink.apps" && $0.id.range(of:#"^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$"#,options:.regularExpression) != nil &&
+            $0.url.scheme == "https" && ["raw.githubusercontent.com","github.com"].contains($0.url.host ?? "") && $0.url.user == nil && $0.url.password == nil })
+      else { throw PluginPackage.Failure.invalid("Invalid official catalog") }
+      catalog = entries
+      return entries.map { ["id":$0.id,"name":$0.name,"version":$0.version,"url":$0.url.absoluteString] }
+    }
+    if method == "apps.installOfficial", let id = args["id"] as? String, let entry = catalog.first(where:{ $0.id == id }) {
+      guard !installing else { throw PluginPackage.Failure.invalid("Another install is in progress") }
+      installing = true; defer { installing = false }
+      let bytes = try await download(entry.url, limit:8*1024*1024)
+      let file = officialFolder.appendingPathComponent(id+".cms")
+      let package = try PluginPackage(officialCMS:bytes,expectedID:id,root:file)
+      guard package.manifest.version == entry.version, package.manifest.name == entry.name else { throw PluginPackage.Failure.invalid("Catalog does not match signed package") }
+      if let old = packages().first(where:{ $0.manifest.id == id }), old.manifest.version.compare(entry.version,options:.numeric) == .orderedDescending {
+        throw PluginPackage.Failure.invalid("A newer version is already installed")
+      }
+      let alert = NSAlert(); alert.messageText = "Install " + entry.name + " " + entry.version + "?"
+      alert.informativeText = "Verified Wink publisher. Permissions: " + (package.manifest.permissions.isEmpty ? "none" : package.manifest.permissions.joined(separator:", "))
+      alert.addButton(withTitle:"Install"); alert.addButton(withTitle:"Cancel")
+      guard alert.runModal() == .alertFirstButtonReturn else { return false }
+      try FileManager.default.createDirectory(at:officialFolder,withIntermediateDirectories:true)
+      try bytes.write(to:file,options:.atomic)
+      windows.first(where:{ $0.package.manifest.id == id })?.close()
+      return true
     }
     if method == "apps.install" { installFromGitHub(); return true }
     guard let id = args["id"] as? String, let package = packages().first(where: { $0.manifest.id == id }) else {
       throw PluginPackage.Failure.invalid("App not found")
     }
     if method == "apps.open" { let item = NSMenuItem(); item.representedObject = package; openApp(item); return true }
-    if id == "org.blink.spotify" {
-      if method == "apps.check" {
-        spotifyUpdate = nil
-        let url = URL(string:"https://github.com/myneid/wink-spotify/releases/latest/download/spotify.cms")!
-        let (bytes, response) = try await URLSession.shared.data(for: URLRequest(url:url, cachePolicy:.reloadIgnoringLocalCacheData, timeoutInterval:30))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw PluginPackage.Failure.invalid("Spotify release download failed") }
-        let signed = try PluginPackage(spotifyCMS:bytes, root:spotifyFile)
-        guard signed.manifest.version.compare(package.manifest.version, options:.numeric) == .orderedDescending else { return false }
-        spotifyUpdate = (bytes, signed); return true
-      }
-      if method == "apps.update", let (bytes, signed) = spotifyUpdate {
-        let alert = NSAlert(); alert.messageText = "Update Spotify to " + signed.manifest.version + "?"
-        alert.informativeText = "Verified publisher. Spotify will close; your login is retained."
-        alert.addButton(withTitle:"Update"); alert.addButton(withTitle:"Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
-        try FileManager.default.createDirectory(at:spotifyFile.deletingLastPathComponent(), withIntermediateDirectories:true)
-        try bytes.write(to:spotifyFile, options:.atomic)
-        windows.first(where: { $0.package.manifest.id == id })?.close()
-        spotifyUpdate = nil; return true
-      }
-      throw PluginPackage.Failure.invalid("Check for Spotify updates first")
-    }
     guard let saved = receipt(package), let repository = saved["repository"] else {
-      throw PluginPackage.Failure.invalid("Bundled apps update with Wink. Use Wink → Check for Updates.")
+      throw PluginPackage.Failure.invalid("Use the official catalog for signed plugin updates.")
     }
     if method == "apps.check" {
       let path = saved["path"] ?? "", ref = saved["ref"] ?? ""
@@ -142,8 +136,12 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
     throw PluginPackage.Failure.invalid("Unsupported app operation; check for updates first")
   }
 
-  @objc private func installDatabaseWorkbench() {
-    promptGitHubInstall(prefill: Self.databaseRepository)
+  private func download(_ url:URL, limit:Int) async throws -> Data {
+    let (stream,response) = try await URLSession.shared.bytes(for:URLRequest(url:url, cachePolicy:.reloadIgnoringLocalCacheData, timeoutInterval:30))
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200, response.url?.scheme == "https", response.expectedContentLength <= Int64(limit) else { throw PluginPackage.Failure.invalid("Official download unavailable") }
+    var data = Data()
+    for try await byte in stream { guard data.count < limit else { throw PluginPackage.Failure.invalid("Official download is too large") }; data.append(byte) }
+    return data
   }
 
   @objc private func installFromGitHub() { promptGitHubInstall(prefill: "") }
@@ -172,14 +170,12 @@ final class PluginsMenuController: NSObject, NSMenuDelegate {
           let manifest = prepared.package.manifest
           let review = NSAlert()
           review.messageText = "Install \(manifest.name)?"
-          review.informativeText = "Version: \(manifest.version)\nID: \(manifest.id)\nSource: \(source.repositoryURL)\nCommit: \(prepared.commit)\nPermissions: \(manifest.permissions.isEmpty ? "none" : manifest.permissions.joined(separator: ", "))\n\nInstall only code from publishers you trust. Spotify permission is reserved for the bundled example; Database permission lets an app save MySQL connections (passwords stay in your Keychain), open SSH tunnels to your hosts for them, and read and change data on connections you open. No app can access terminal sessions."
+          review.informativeText = "Version: \(manifest.version)\nID: \(manifest.id)\nSource: \(source.repositoryURL)\nCommit: \(prepared.commit)\nPermissions: \(manifest.permissions.isEmpty ? "none" : manifest.permissions.joined(separator: ", "))\n\nInstall only code from publishers you trust. Spotify permission is reserved for the signed official plugin; Database permission lets an app save MySQL connections (passwords stay in your Keychain), open SSH tunnels to your hosts for them, and read and change data on connections you open. No app can access terminal sessions."
           review.addButton(withTitle: "Install")
           review.addButton(withTitle: "Cancel")
           guard review.runModal() == .alertFirstButtonReturn else { return }
-          let bundledRoot = Bundle.main.resourceURL?.appendingPathComponent("Plugins")
-          let bundled = bundledRoot.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
-          let ids = Set(bundled.compactMap { try? PluginPackage(root: $0).manifest.id })
-          let installed = try prepared.install(in: pluginsFolder, bundledIDs: ids)
+          let reserved = Set(packages().filter { $0.signedFiles != nil }.map { $0.manifest.id }).union(["org.blink.apps","org.blink.browser","org.blink.spotify"])
+          let installed = try prepared.install(in: pluginsFolder, bundledIDs: reserved)
           let item = NSMenuItem()
           item.representedObject = try PluginPackage(root: installed)
           openApp(item)
@@ -222,7 +218,7 @@ final class PluginWindowController: NSWindowController, NSWindowDelegate, WKNavi
   var onClose: (() -> Void)?
   var appsHandler: ((String, [String: Any]) async throws -> Any)?
   private var appsAllowed: Bool {
-    guard package.manifest.id == "org.blink.apps", let root = Bundle.main.resourceURL?.appendingPathComponent("Plugins/org.blink.apps") else { return false }
+    guard package.manifest.id == "org.blink.apps", let root = Bundle.main.resourceURL?.appendingPathComponent("AppManager") else { return false }
     return package.root == root.resolvingSymlinksInPath().standardizedFileURL
   }
   @MainActor private lazy var database = DatabaseWorkbench(appName: package.manifest.name, owner: package.manifest.id)
@@ -231,9 +227,7 @@ final class PluginWindowController: NSWindowController, NSWindowDelegate, WKNavi
   private let content: WKUserContentController
   private var consoleBrowser: ConsoleBrowser?
   private var spotifyAllowed: Bool {
-    guard package.manifest.id == "org.blink.spotify", package.manifest.permissions.contains("spotify"),
-          let root = Bundle.main.resourceURL?.appendingPathComponent("Plugins/org.blink.spotify") else { return false }
-    return package.signedFiles != nil || package.root == root.resolvingSymlinksInPath().standardizedFileURL
+    package.manifest.id == "org.blink.spotify" && package.manifest.permissions.contains("spotify") && package.signedFiles != nil
   }
   private var storageKey: String { "plugin.v1." + package.manifest.id }
 
@@ -255,8 +249,7 @@ final class PluginWindowController: NSWindowController, NSWindowDelegate, WKNavi
     super.init(window: window)
     window.delegate = self
     if package.manifest.id == "org.blink.browser",
-       let trusted = Bundle.main.resourceURL?.appendingPathComponent("Plugins/org.blink.browser"),
-       package.root == trusted.resolvingSymlinksInPath().standardizedFileURL {
+       package.signedFiles != nil {
       let browser = ConsoleBrowser(controls: webView)
       consoleBrowser = browser
       window.contentView = browser.layout
@@ -325,7 +318,7 @@ final class PluginWindowController: NSWindowController, NSWindowDelegate, WKNavi
       return
     }
     if method.hasPrefix("spotify.") {
-      guard spotifyAllowed else { replyHandler(nil, "Spotify requires the bundled Spotify plugin"); return }
+      guard spotifyAllowed else { replyHandler(nil, "Spotify requires the signed official Spotify plugin"); return }
       Task { @MainActor in
         do { replyHandler(try await SpotifyService.shared.call(method, request), nil) }
         catch { replyHandler(nil, error.localizedDescription) }
@@ -362,7 +355,7 @@ final class PluginWindowController: NSWindowController, NSWindowDelegate, WKNavi
     Object.defineProperty(window, 'blink', {value: Object.freeze({
       apiVersion: 1,
       host: Object.freeze({info: () => call('host.info')}),
-      apps: Object.freeze({list: () => call('apps.list'), open: id => call('apps.open', {id}),
+      apps: Object.freeze({catalog: () => call('apps.catalog'), installOfficial: id => call('apps.installOfficial',{id}), list: () => call('apps.list'), open: id => call('apps.open', {id}),
         check: id => call('apps.check', {id}), update: id => call('apps.update', {id}), install: () => call('apps.install')}),
       database: Object.freeze({connect: () => call('database.connect'),
         connections: () => call('database.connections'), sshHosts: () => call('database.sshHosts'),
@@ -405,8 +398,7 @@ private final class PluginAssets: NSObject, WKURLSchemeHandler {
       let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json",
                    "png": "image/png", "jpg": "image/jpeg", "svg": "image/svg+xml", "woff2": "font/woff2"]
       var csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
-      let bundled = Bundle.main.resourceURL?.appendingPathComponent("Plugins/org.blink.spotify").resolvingSymlinksInPath().standardizedFileURL
-      if package.manifest.id == "org.blink.spotify", package.manifest.permissions.contains("spotify"), (package.signedFiles != nil || package.root == bundled) {
+      if package.manifest.id == "org.blink.spotify", package.manifest.permissions.contains("spotify"), package.signedFiles != nil {
         csp = "default-src 'none'; script-src 'self' https://sdk.scdn.co; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src blob:; frame-src https://sdk.scdn.co; object-src 'none'; base-uri 'none'; form-action 'none'"
       }
       let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [

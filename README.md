@@ -20,7 +20,7 @@ a real PTY running your login shell, and native macOS tabs.
   session that a smaller client (such as an iPad) is also attached to, and
   images and the mouse work inside tmux.
 - **Web apps (experimental):** isolated HTML/CSS/JavaScript plugin tabs from
-  the Apps menu, with GitHub-link installation and a portable Blink/Wink API. Includes a keyboard-driven Spotify Connect companion with OAuth login. Build a shell-free terminal UI with the [hterm TUI Starter](docs/plugins.md#build-an-hterm-tui). See [plugin development](docs/plugins.md) and the [Spotify plugin source](https://github.com/myneid/wink-spotify).
+  the Apps menu, with GitHub-link installation and a portable Blink/Wink API. Optional official plugins, including Browser Console and Spotify, can be installed from Apps → Manage Apps. Build a shell-free terminal UI with the [hterm TUI Starter](docs/plugins.md#build-an-hterm-tui). See [plugin development](docs/plugins.md) and the [Spotify plugin source](https://github.com/myneid/wink-spotify).
 - **Blink Bell:** bells you make in Blink go into Wink's tabs, so `ring` and
   long-command hooks in Wink (locally or over ssh) ring your Blink devices.
 - **Themes:** Blink's themes and fonts.
@@ -421,9 +421,8 @@ GPL-3.0 (see `LICENSE`), because it bundles Blink Shell's GPLv3 themes.
 hterm is BSD-licensed (`LICENSE.hterm`, from Chromium libapps 1.70).
 Wink isn't affiliated with Blink Shell.
 
-### Bundled Spotify example
+### Official plugins
 
-The Apps menu includes an experimental keyboard-first Spotify companion with
-browser OAuth login, artwork and Spotify Connect controls. A registered Spotify
-client ID is required; public Spotify access is not included merely by bundling
-it. See [plugin setup and limitations](docs/plugins.md#bundled-spotify-example-experimental).
+Wink ships the app manager, not the plugins. Open **Apps → Manage Apps…** and choose **Install** under Official plugins. Wink fetches its [catalog](plugins/catalog.json) from GitHub and verifies the publisher’s signature before installation. Installed plugins remain available offline.
+
+The optional Spotify companion supports OAuth login, artwork, and Spotify Connect controls. A registered Spotify client ID is required. See [plugin setup and limitations](docs/plugins.md#bundled-spotify-example-experimental).
