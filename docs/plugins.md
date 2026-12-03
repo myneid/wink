@@ -293,3 +293,5 @@ Checks: `tools/check-plugins.sh` runs the URL parser checks always, and the
 bridge checks against a live server with
 `WINK_TEST_MYSQL=127.0.0.1:3306 WINK_TEST_SSH=localhost tools/check-plugins.sh`
 (user `root` without a password; load `Tests/fixtures/database-shop.sql` first).
+
+Starting with Wink 0.9.7, choose **Apps → Manage Apps… → Check for updates** for Spotify. Wink verifies the release against the pinned publisher certificate, stores it outside the application bundle, and loads only authenticated assets. If the installed release is missing, invalid, or not newer, Wink uses the bundled player. Generic GitHub installs cannot grant Spotify access.

@@ -28,7 +28,7 @@ func check() {
   web.callAsyncJavaScript("""
     if (!document.querySelector('#apps')) return false;
     const apps = await blink.apps.list();
-    if (!apps.some(app => app.id === 'org.blink.spotify' && !app.updatable)) throw new Error('Missing bundled metadata');
+    if (!apps.some(app => app.id === 'org.blink.spotify' && app.updatable)) throw new Error('Missing bundled metadata');
     if (apps.find(app => app.id === 'org.blink.spotify').repositoryURL !== 'https://github.com/myneid/wink-spotify') throw new Error('Missing Spotify repository');
     if (apps.find(app => app.id === 'org.blink.demo').repositoryURL !== 'https://github.com/myneid/wink/tree/main/Resources/Plugins/org.blink.demo') throw new Error('Missing Playground repository');
     await refresh();
