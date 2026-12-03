@@ -65,6 +65,10 @@ func check() {
     if (await blink.apps.installOfficial(id) !== true) throw new Error('Install refused');
     const installed = await blink.apps.list();
     if (installed.length !== 1 || installed[0].id !== id || !installed[0].official) throw new Error('Verified install not listed');
+    await reloadInstalled();
+    const projectLink = document.querySelector('#apps a');
+    if (projectLink?.href !== 'https://github.com/myneid/wink/tree/main/Resources/Plugins/org.blink.browser') throw new Error('Missing Browser Console source link');
+    if (!(await blink.apps.catalog()).some(e => e.id === 'org.blink.spotify' && e.repositoryURL === 'https://github.com/myneid/wink-spotify')) throw new Error('Missing Spotify source link');
     return true;
     """, arguments: [:], in: nil, in: .page) { result in
     if case .success(let value) = result, (value as? Bool) == true {
@@ -75,6 +79,7 @@ func check() {
       precondition(host.isVisible, "Closing a plugin must preserve its host tab")
       host.close(); exit(0)
     }
+    if case .failure(let error) = result { print("FAIL: ",error); exit(1) }
     if tries < 20 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { check() } }
     else { print("FAIL: Apps WebView: \(result)"); exit(1) }
   }
