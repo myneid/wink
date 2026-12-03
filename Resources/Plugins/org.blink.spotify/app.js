@@ -80,6 +80,7 @@ async function load(append = false) {
   const generation = ++loadGeneration;
   $('back').hidden = !history.length;
   $('discography').hidden = view !== 'artist';
+  $('shuffleall').hidden = !(view === 'library' || /^[A-Za-z0-9]{22}$/.test(view));
   $('playalbum').hidden = view !== 'album';
   $('more').hidden = true;
   if (!append) $('results').replaceChildren();
@@ -109,6 +110,23 @@ $('back').onclick = () => run(async () => {
   await load();
 });
 $('release-group').onchange = () => { offset = 0; run(() => load()); };
+$('shuffleall').onclick = () => run(async () => {
+  const selected = view, device = deviceQuery();
+  const control = $('shuffleall');
+  if (control.disabled) return;
+  control.disabled = true;
+  try {
+    let uri = 'spotify:playlist:' + selected;
+    if (selected === 'library') {
+      const profile = await request('GET', '/me');
+      if (!profile?.id) throw new Error('Could not identify your Liked Songs library.');
+      uri = 'spotify:user:' + profile.id + ':collection';
+    }
+    await request('PUT', '/me/player/shuffle', {...device, state:'true'});
+    await request('PUT', '/me/player/play', device, {context_uri:uri});
+    await refresh();
+  } finally { control.disabled = false; }
+});
 $('playalbum').onclick = () => run(() => command('/play', 'PUT', {}, {context_uri:album.uri}));
 $('login').onclick = () => run(async () => { $('login').disabled = true; try { await api.login($('client').value.trim()); session(true); await devices(); await startLocalPlayer(); await refresh(); } finally { $('login').disabled = false; } });
 $('disconnect').onclick = () => run(async () => { if (player) player.disconnect(); player = null; localDevice = null; selectedDevice = null; $('stream-status').textContent = 'Disconnected'; await api.logout(); session(false); $('art').removeAttribute('src'); $('results').replaceChildren(); artwork = ''; playback = null; });
