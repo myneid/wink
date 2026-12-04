@@ -97,6 +97,13 @@ hterm.Terminal.prototype.copyStringToClipboard = function(str) {
   if (str) _post('copy', {text: str});
 };
 
+// Forward actual BEL controls, not BEL bytes terminating OSC strings.
+const originalRingBell = hterm.Terminal.prototype.ringBell;
+hterm.Terminal.prototype.ringBell = function() {
+  originalRingBell.call(this);
+  _post('terminalBell', {});
+};
+
 // Blink Bell: a shell integration asks "is there a bell for me?" with
 // OSC 1337;BlinkBell=query;nonce=<16 hex> ST. The native side picks the bell
 // for the host this tab is talking to and replies, quoting the nonce. Other

@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import UserNotifications
 
 // One terminal = one window (shown as a native tab) = one PTY + one hterm.
 final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate {
@@ -7,6 +8,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   private let command: [String]?
   /// The Hosts-menu host this tab was opened for, if any (picks its bell).
   private let host: String?
+  private var lastTerminalBell = -Double.infinity
   private var bellReplies: [Date] = [] // for the 5-per-minute limit
   private let initialTitle: String
 
@@ -113,6 +115,21 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
         DispatchQueue.main.async {
           // NSNull becomes null in JS: "failed to read".
           self?.call("wink.imageFileData", id, data?.base64EncodedString() ?? NSNull())
+        }
+      }
+    case "terminalBell":
+      let now = ProcessInfo.processInfo.systemUptime
+      guard now - lastTerminalBell >= 2 else { break }
+      lastTerminalBell = now
+      NSSound.beep()
+      if !NSApp.isActive {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+          guard granted else { return }
+          let content = UNMutableNotificationContent()
+          content.title = "Wink"
+          content.body = "A terminal rang the bell."
+          center.add(UNNotificationRequest(identifier: "terminal-bell", content: content, trigger: nil))
         }
       }
     case "bellQuery":
