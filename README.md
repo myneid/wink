@@ -6,6 +6,8 @@ A slim local terminal for macOS in the spirit of [Blink Shell](https://github.co
 [hterm](https://chromium.googlesource.com/apps/libapps/+/HEAD/hterm) in a WKWebView,
 a real PTY running your login shell, and native macOS tabs.
 
+![Wink displaying its icon inline after running wink-icat](assets/screenshots/terminal.png)
+
 - **Blink hosts and keys:** a Hosts menu built from your Blink config and your
   `~/.ssh/config`, with `ssh` or `mosh` in a new tab, plus sharing your ssh
   config and keys back to Blink. One switch also makes Blink's hosts work in
@@ -28,6 +30,20 @@ a real PTY running your login shell, and native macOS tabs.
   quit, or right away if you choose.
 
 About 5,600 lines of Swift, C and JS. No dependencies beyond the Xcode command-line tools.
+
+## Wink in action
+
+**Apps** — Browse the official catalog and launch an installed app.
+
+![Wink Apps listing official plugins and installed apps](assets/screenshots/apps.png)
+
+**Spotify** — Search for an artist without leaving the player.
+
+![Spotify showing album art, playback controls, and search results for Miles Davis](assets/screenshots/spotify.png)
+
+**Database Workbench** — Run a SQL query and inspect its results. This example uses a read-only SQLite jazz library in the Workbench development host.
+
+![Database Workbench listing four albums in release order below the SQL editor](assets/screenshots/workbench.png)
 
 ## Download
 
