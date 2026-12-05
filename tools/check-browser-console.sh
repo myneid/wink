@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 mac="$work/Probe.app/Contents/MacOS"
 mkdir -p "$mac"
-swiftc -D WINK_TESTING Sources/{PluginPackage,PluginInstaller,Plugins,SpotifyService,DatabaseURL,MySQLClient,DatabaseBridge,DatabaseWorkbench}.swift Tests/BrowserConsoleChecks/main.swift -o "$mac/probe"
+swiftc -D WINK_TESTING Sources/{PluginPackage,PluginInstaller,Plugins,SpotifyService,DatabaseURL,MySQLClient,PostgresClient,SQLiteClient,DatabaseBridge,DatabaseWorkbench}.swift Tests/BrowserConsoleChecks/main.swift -o "$mac/probe"
 python3 - "$work/port" <<'PY' &
 from http.server import BaseHTTPRequestHandler,HTTPServer
 import sys
