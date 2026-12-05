@@ -1,14 +1,16 @@
 import Foundation
 
 // Development helper for the Database Workbench's browser dev host
-// (wink-database/dev/mock-host.mjs). Runs the same MySQL client and session
-// code as Wink and Blink, speaking JSON lines on stdin/stdout:
-//   {"id":1,"op":"connect","connection":{"host","port","user","password","database","ssl","readOnly"}}
+// (wink-database/dev/mock-host.mjs). Runs the same MySQL, PostgreSQL and
+// SQLite clients and session code as Wink and Blink, speaking JSON lines on
+// stdin/stdout:
+//   {"id":1,"op":"connect","connection":{"kind","host","port","user","password","database","ssl","readOnly"}}
 //   {"id":2,"op":"query","sql","params","maxRows","maxCell"}
 //   {"id":3,"op":"execute","statements":[{"sql","params"}]}
 //   {"id":4,"op":"kill"}            stops the running query from a second connection
-// Build: swiftc -O tools/database-dev-helper.swift Sources/DatabaseURL.swift \
-//          Sources/MySQLClient.swift Sources/DatabaseBridge.swift -parse-as-library -o …
+// Build: swiftc -O tools/database-dev-helper.swift Sources/DatabaseURL.swift Sources/MySQLClient.swift \
+//          Sources/PostgresClient.swift Sources/SQLiteClient.swift Sources/DatabaseBridge.swift -parse-as-library -o …
+// A query reply carries "_database" after USE (the database now selected).
 
 @main struct DevHelper {
   static func main() async {
@@ -44,6 +46,8 @@ import Foundation
           case "connect":
             let c = request["connection"] as? [String: Any] ?? [:]
             var connection = DatabaseConnection()
+            connection.kind = c["kind"] as? String ?? "mysql"
+            connection.database = c["database"] as? String ?? ""
             connection.host = c["host"] as? String ?? "127.0.0.1"
             connection.port = c["port"] as? Int ?? 3306
             connection.user = c["user"] as? String ?? ""
@@ -59,7 +63,6 @@ import Foundation
             let maxRows = request["maxRows"] as? Int ?? 1000, maxCell = request["maxCell"] as? Int ?? 65536
             let ro = readOnly
             result = try await session.perform { try session.query(sql, params: params, maxRows: maxRows, maxCell: maxCell, readOnly: ro) }
-            result.removeValue(forKey: "_database")
           case "execute":
             let list = (request["statements"] as? [[String: Any]] ?? []).map { (sql: $0["sql"] as? String ?? "", params: $0["params"] as? [Any] ?? []) }
             let ro = readOnly

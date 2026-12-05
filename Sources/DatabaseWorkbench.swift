@@ -1,9 +1,10 @@
 import AppKit
 
 /// Wink's side of the `database` capability: AppKit dialogs and SSH tunnels
-/// (`ssh -L` with Wink's ssh config). The API itself, the MySQL client and
-/// the saved connections live in the platform-neutral DatabaseBridge.swift,
-/// MySQLClient.swift and DatabaseURL.swift, which Blink shares.
+/// (`ssh -D` with Wink's ssh config). The API itself, the MySQL, PostgreSQL
+/// and SQLite clients and the saved connections live in the platform-neutral
+/// DatabaseBridge.swift, MySQLClient.swift, PostgresClient.swift,
+/// SQLiteClient.swift and DatabaseURL.swift, which Blink shares.
 @MainActor final class DatabaseWorkbench: DatabaseHostUI {
   /// Hosts for the SSH menu and for matching URLs. Set by the app at launch.
   static var sshHosts: () -> [DatabaseSSHHost] = { [] }
@@ -44,6 +45,7 @@ import AppKit
     alert.messageText = title
     alert.informativeText = problem.map { "⚠️ " + $0 } ?? "\(appName) can run queries on this connection while its tab is open."
     alert.accessoryView = form.view
+    form.onLayout = { [weak alert] in alert?.layout() }
     alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
     alert.window.initialFirstResponder = draft.user.isEmpty && password == nil ? form.url : form.name
     guard alert.runModal() == .alertFirstButtonReturn else { return nil }
@@ -55,9 +57,9 @@ import AppKit
   func askForURL(prefill: String, problem: String?) async -> String? {
     let alert = NSAlert()
     alert.messageText = "Import Connection from URL"
-    alert.informativeText = problem ?? "Paste a MySQL or MariaDB URL, for example\nmysql://user:password@host:3306/database\nTablePlus mysql+ssh:// URLs and DATABASE_URL=… lines work too. Add ?ssh=alias to connect through one of your SSH hosts."
+    alert.informativeText = problem ?? "Paste a MySQL, MariaDB, PostgreSQL or SQLite URL, for example\nmysql://user:password@host:3306/database\npostgres://user:password@host:5432/database\nsqlite:///Users/me/app.db\nTablePlus +ssh URLs and DATABASE_URL=… lines work too. Add ?ssh=alias to connect through one of your SSH hosts."
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 460, height: 24))
-    field.placeholderString = "mysql://user:password@host:3306/database"
+    field.placeholderString = "mysql://…, postgres://… or sqlite:///path/to/file.db"
     field.stringValue = prefill
     alert.accessoryView = field
     alert.addButton(withTitle: "Continue"); alert.addButton(withTitle: "Cancel")
@@ -100,6 +102,8 @@ import AppKit
 
 @MainActor private final class ConnectionForm: NSObject, NSTextFieldDelegate {
   let url = NSTextField()
+  let kind = NSPopUpButton()
+  let file = NSTextField()
   let name = NSTextField()
   let environment = NSPopUpButton()
   let host = NSTextField()
@@ -112,13 +116,24 @@ import AppKit
   let ssl = NSButton(checkboxWithTitle: "Require SSL/TLS", target: nil, action: nil)
   let hint = NSTextField(labelWithString: "")
   let view: NSView
+  /// Called after rows appear or disappear, so the dialog can resize.
+  var onLayout: (() -> Void)?
+  private let grid: NSGridView
+  private var networkRows: [Int] = [], fileRows: [Int] = []
   private var color: String
+  private var currentKind: String
   private let sshHosts: [DatabaseSSHHost]
+  private static let kindTitles = ["MySQL / MariaDB", "PostgreSQL", "SQLite"]
 
   init(_ c: DatabaseConnection, password secret: String?, hasSavedPassword: Bool, sshHosts: [DatabaseSSHHost]) {
     self.sshHosts = sshHosts
     color = c.color
-    url.placeholderString = "Paste mysql://user:password@host:3306/db to fill in"
+    currentKind = c.kind
+    url.placeholderString = "Paste mysql://…, postgres://… or sqlite:///… to fill in"
+    kind.addItems(withTitles: Self.kindTitles)
+    kind.selectItem(at: DatabaseConnection.kinds.firstIndex(of: c.kind) ?? 0)
+    file.stringValue = c.kind == "sqlite" ? c.database : ""
+    file.placeholderString = "/Users/you/app.db"
     name.placeholderString = "Optional"
     name.stringValue = c.name
     environment.addItems(withTitles: ["None", "Local", "Development", "Testing", "Staging", "Production"])
@@ -129,8 +144,7 @@ import AppKit
     user.stringValue = c.user
     password.stringValue = secret ?? ""
     password.placeholderString = hasSavedPassword ? "Saved in Keychain — leave blank to keep" : "None"
-    database.stringValue = c.database
-    database.placeholderString = "Optional — choose after connecting"
+    database.stringValue = c.kind == "sqlite" ? "" : c.database
     ssh.addItems(withObjectValues: sshHosts.map(\.alias))
     ssh.stringValue = c.ssh
     ssh.placeholderString = "None — connect directly"
@@ -140,20 +154,81 @@ import AppKit
     ssl.state = c.ssl ? .on : .off
     hint.textColor = .secondaryLabelColor
     hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    hint.stringValue = "With SSH, Host is as seen from the SSH server (usually 127.0.0.1)."
+    let choose = NSButton(title: "Choose…", target: nil, action: #selector(chooseFile))
+    let create = NSButton(title: "New…", target: nil, action: #selector(newFile))
+    file.widthAnchor.constraint(equalToConstant: 160).isActive = true
+    let fileRow = NSStackView(views: [file, choose, create])
+    fileRow.spacing = 6
     let rows: [(String, NSView)] = [
-      ("URL", url), ("Name", name), ("Environment", environment), ("Over SSH", ssh), ("Host", host), ("Port", port),
-      ("User", user), ("Password", password), ("Database", database), ("", readOnly), ("", ssl), ("", hint)]
-    let grid = NSGridView(views: rows.map { [NSTextField(labelWithString: $0.0), $0.1] })
+      ("URL", url), ("Type", kind), ("Name", name), ("Environment", environment), ("File", fileRow), ("Over SSH", ssh), ("Host", host),
+      ("Port", port), ("User", user), ("Password", password), ("Database", database), ("", readOnly), ("", ssl), ("", hint)]
+    grid = NSGridView(views: rows.map { [NSTextField(labelWithString: $0.0), $0.1] })
     grid.rowSpacing = 6
     grid.column(at: 0).xPlacement = .trailing
     for (_, field) in rows where field is NSTextField && field !== hint || field is NSComboBox || field is NSPopUpButton {
       field.widthAnchor.constraint(equalToConstant: 320).isActive = true
     }
-    grid.frame = NSRect(x: 0, y: 0, width: 420, height: grid.fittingSize.height)
     view = grid
     super.init()
+    fileRows = rows.indices.filter { rows[$0].1 === fileRow }
+    let network: [NSView] = [ssh, host, port, user, password, database, ssl]
+    networkRows = rows.indices.filter { i in network.contains { $0 === rows[i].1 } }
+    choose.target = self; create.target = self
+    kind.target = self; kind.action = #selector(kindChanged)
     url.delegate = self
+    showRows(for: c.kind)
+  }
+
+  private var selectedKind: String { DatabaseConnection.kinds[max(0, kind.indexOfSelectedItem)] }
+
+  @objc private func kindChanged() {
+    let next = selectedKind
+    if next != currentKind, Int(port.stringValue) == DatabaseConnection.defaultPort(currentKind) {
+      port.stringValue = String(DatabaseConnection.defaultPort(next))
+    }
+    currentKind = next
+    showRows(for: next)
+    onLayout?()
+  }
+
+  private func showRows(for kind: String) {
+    for i in networkRows { grid.row(at: i).isHidden = kind == "sqlite" }
+    for i in fileRows { grid.row(at: i).isHidden = kind != "sqlite" }
+    database.placeholderString = kind == "postgres" ? "Optional — your user's database, or postgres" : "Optional — choose after connecting"
+    hint.textColor = .secondaryLabelColor
+    hint.stringValue = kind == "sqlite" ? "Opens a file on this Mac. New… creates an empty database."
+      : "With SSH, Host is as seen from the SSH server (usually 127.0.0.1)."
+    grid.layoutSubtreeIfNeeded()
+    grid.frame = NSRect(x: 0, y: 0, width: 440, height: grid.fittingSize.height)
+  }
+
+  @objc private func chooseFile() {
+    let panel = NSOpenPanel()
+    panel.message = "Choose a SQLite database file."
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    if !file.stringValue.isEmpty {
+      panel.directoryURL = URL(fileURLWithPath: SQLiteClient.expand(file.stringValue)).deletingLastPathComponent()
+    }
+    if panel.runModal() == .OK, let url = panel.url { file.stringValue = url.path }
+  }
+
+  @objc private func newFile() {
+    let panel = NSSavePanel()
+    panel.message = "Create an empty SQLite database."
+    panel.nameFieldStringValue = "database.sqlite"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    // An empty file is an empty SQLite database. Never truncate an existing one.
+    if !FileManager.default.fileExists(atPath: url.path) {
+      guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+        hint.stringValue = "Couldn't create \(url.lastPathComponent)."
+        hint.textColor = .systemOrange
+        return
+      }
+    }
+    file.stringValue = url.path
+    if name.stringValue.isEmpty { name.stringValue = url.deletingPathExtension().lastPathComponent }
   }
 
   func controlTextDidChange(_ note: Notification) {
@@ -164,14 +239,22 @@ import AppKit
       let parsed = try DatabaseURL.parse(text, sshHosts: sshHosts)
       let c = parsed.connection
       if !c.name.isEmpty { name.stringValue = c.name }
-      host.stringValue = c.host; port.stringValue = String(c.port)
-      user.stringValue = c.user; database.stringValue = c.database
+      kind.selectItem(at: DatabaseConnection.kinds.firstIndex(of: c.kind) ?? 0)
+      currentKind = c.kind
+      if c.kind == "sqlite" {
+        file.stringValue = c.database
+      } else {
+        host.stringValue = c.host; port.stringValue = String(c.port)
+        user.stringValue = c.user; database.stringValue = c.database
+      }
       ssh.stringValue = c.ssh
       if let p = parsed.password { password.stringValue = p }
       readOnly.state = c.readOnly ? .on : .off
       ssl.state = c.ssl ? .on : .off
       if !c.environment.isEmpty { environment.selectItem(at: DatabaseConnection.environments.firstIndex(of: c.environment) ?? 0) }
       if !c.color.isEmpty { color = c.color }
+      showRows(for: c.kind)
+      onLayout?()
       hint.stringValue = "✓ Filled in from the URL" + (c.ssh.isEmpty ? "." : " (SSH via \(c.ssh)).")
       hint.textColor = .systemGreen
     } catch {
@@ -183,6 +266,7 @@ import AppKit
   func apply(to c: inout DatabaseConnection) {
     let trim: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     c.name = trim(name.stringValue)
+    c.kind = selectedKind
     c.environment = DatabaseConnection.environments[max(0, environment.indexOfSelectedItem)]
     c.host = trim(host.stringValue).isEmpty ? "127.0.0.1" : trim(host.stringValue)
     c.port = Int(trim(port.stringValue)) ?? 0
@@ -191,6 +275,7 @@ import AppKit
     c.ssh = trim(ssh.stringValue)
     c.readOnly = readOnly.state == .on
     c.ssl = ssl.state == .on
+    if c.kind == "sqlite" { c.database = trim(file.stringValue); c.ssh = ""; c.ssl = false }
     c.color = color
   }
 }

@@ -44,8 +44,39 @@ import Foundation
     p = try DatabaseURL.parse("mysql://app@127.0.0.1/shop?ssh=me@other.example.com", sshHosts: hosts)
     check(p.connection.ssh == "me@other.example.com", p.connection.ssh)
 
+    // PostgreSQL.
+    p = try DatabaseURL.parse("postgres://app:pw@db.example.com/shop?sslmode=require")
+    check(p.connection.kind == "postgres" && p.connection.port == 5432 && p.connection.ssl && p.password == "pw" && p.connection.database == "shop")
+    p = try DatabaseURL.parse("DATABASE_URL=postgresql://app@127.0.0.1:6543/shop?sslmode=prefer")
+    check(p.connection.kind == "postgres" && p.connection.port == 6543 && !p.connection.ssl)
+    p = try DatabaseURL.parse("jdbc:postgresql://h/d?user=u&password=x")
+    check(p.connection.kind == "postgres" && p.connection.user == "u" && p.password == "x")
+    p = try DatabaseURL.parse("postgres+ssh://deploy@203.0.113.10/app:pw@127.0.0.1/shop", sshHosts: hosts)
+    check(p.connection.kind == "postgres" && p.connection.ssh == "prod-web" && p.connection.port == 5432)
+    check(DatabaseURL.looksLikeURL("postgresql://u@h/d") && DatabaseURL.looksLikeURL("sqlite:///tmp/x.db"))
+
+    // SQLite: a full path, no user or host.
+    p = try DatabaseURL.parse("sqlite:///Users/me/My%20App/app.db?name=App&readonly=1&env=dev")
+    check(p.connection.kind == "sqlite" && p.connection.database == "/Users/me/My App/app.db" && p.connection.readOnly, p.connection.database)
+    check(p.connection.name == "App" && p.connection.environment == "development" && p.password == nil && p.connection.problem == nil)
+    p = try DatabaseURL.parse("sqlite:~/data.sqlite")
+    check(p.connection.database == "~/data.sqlite" && p.connection.title == "data.sqlite", p.connection.database)
+    p = try DatabaseURL.parse("sqlite:////var/db/x.db")
+    check(p.connection.database == "/var/db/x.db", p.connection.database)
+    for bad in ["sqlite:relative.db", "sqlite://", "sqlite:"] { check((try? DatabaseURL.parse(bad)) == nil, bad) }
+    var lite = DatabaseConnection(); lite.kind = "sqlite"; lite.database = "/tmp/a b.db"; lite.name = "A"; lite.readOnly = true
+    var liteBack = try DatabaseURL.parse(DatabaseURL.format(lite)).connection
+    liteBack.id = lite.id
+    check(liteBack == lite, DatabaseURL.format(lite))
+    lite.ssh = "prod-web"; check(lite.problem != nil)
+    var pg = DatabaseConnection(); pg.kind = "postgres"; pg.port = 5433; pg.user = "u"; pg.ssl = true
+    check(DatabaseURL.format(pg).hasPrefix("postgresql://u@127.0.0.1:5433/?sslmode=require"), DatabaseURL.format(pg))
+    var pgBack = try DatabaseURL.parse(DatabaseURL.format(pg)).connection
+    pgBack.id = pg.id
+    check(pgBack == pg, DatabaseURL.format(pg))
+
     // Rejections.
-    for bad in ["postgres://u@h/d", "not a url", "mysql://u@h:99999/d", "mysql://u@-oProxyCommand=x/d", "mysql://u@h/d?ssh=-oProxyCommand=evil"] {
+    for bad in ["redis://u@h/d", "not a url", "mysql://u@h:99999/d", "mysql://u@-oProxyCommand=x/d", "mysql://u@h/d?ssh=-oProxyCommand=evil"] {
       check((try? DatabaseURL.parse(bad)) == nil, bad)
     }
     check(DatabaseURL.looksLikeURL("  mysql://x@y/z") && !DatabaseURL.looksLikeURL("hello"))
@@ -74,7 +105,9 @@ import Foundation
 
     // Stored JSON missing newer keys still decodes.
     let old = try JSONDecoder().decode(DatabaseConnection.self, from: Data(#"{"id":"1","user":"u"}"#.utf8))
-    check(old.port == 3306 && old.host == "127.0.0.1" && !old.readOnly)
+    check(old.port == 3306 && old.host == "127.0.0.1" && !old.readOnly && old.kind == "mysql")
+    let oldPG = try JSONDecoder().decode(DatabaseConnection.self, from: Data(#"{"id":"1","user":"u","kind":"postgres"}"#.utf8))
+    check(oldPG.port == 5432)
 
     print("PASS: \(count) database URL checks.")
   }

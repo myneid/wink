@@ -246,32 +246,37 @@ Choose **Apps → Install Database Workbench…**, or paste
 The Workbench is not bundled. Nothing else is needed: Wink and Blink talk to
 MySQL and MariaDB with their own Swift client (`Sources/MySQLClient.swift`),
 which supports `caching_sha2_password` (over TLS or with the server's RSA
-key), `mysql_native_password` and TLS 1.2.
+key), `mysql_native_password` and TLS 1.2; to PostgreSQL with
+`Sources/PostgresClient.swift` (protocol 3, simple queries, SCRAM-SHA-256,
+md5 and cleartext passwords, optional TLS, cancel requests); and to SQLite
+files with the system libsqlite3 (`Sources/SQLiteClient.swift`).
 
 The `database` capability is portable. `Sources/DatabaseURL.swift`,
-`Sources/MySQLClient.swift` and `Sources/DatabaseBridge.swift` are
+`Sources/MySQLClient.swift`, `Sources/PostgresClient.swift`,
+`Sources/SQLiteClient.swift` and `Sources/DatabaseBridge.swift` are
 platform-neutral and shared verbatim with Blink's Apps host
 (`Blink/Database/`); each host only adds dialogs and SSH tunnels. After
-changing them, run `tools/sync-blink-database.sh path/to/blink`.
+changing them, run `tools/sync-blink-database.sh path/to/blink` (new files
+also need adding to Blink's Xcode target).
 
 An app with the `database` permission gets `blink.database`:
 
 | Call | Does |
 | --- | --- |
-| `connections()` | Connections this app saved: id, name, title, host, port, user, database, ssh, readOnly, ssl, environment, color, hasPassword, lastUsed. Never a password. |
+| `connections()` | Connections this app saved: id, kind (`mysql`, `postgres` or `sqlite`), name, title, host, port, user, database, ssh, readOnly, ssl, environment, color, hasPassword, lastUsed. Never a password. |
 | `edit(id?)` | Native form to create or edit a connection (a URL field fills it in). Resolves to the saved connection or `null`. |
-| `importURL()` | Native prompt for a `mysql://`, `mariadb://`, `jdbc:mysql://`, `DATABASE_URL=…` or TablePlus `mysql+ssh://` URL (prefilled from the clipboard), then the form. |
+| `importURL()` | Native prompt for a `mysql://`, `mariadb://`, `jdbc:mysql://`, `postgres://`, `postgresql://`, `sqlite:///path`, `DATABASE_URL=…` or TablePlus `mysql+ssh://` / `postgres+ssh://` URL (prefilled from the clipboard), then the form. |
 | `duplicate(id)`, `remove(id)`, `copyURL(id)` | Remove asks first; Copy URL asks whether to include the password and writes the clipboard natively. |
 | `open(id)` | Opens the connection for this tab: `{connection, version, database, thread}`. |
-| `query(sql, {params, maxRows, maxCell})` | One statement on the tab's session. Values are strings or `null`; long text is `{$t, n}`, non-UTF-8 bytes `{$b, n}` (base64 prefix). |
-| `execute([{sql, params}])` | Statements in one transaction, all or nothing: `{affected: [n…]}`. |
-| `cancel()`, `disconnect()`, `status()`, `sshHosts()` | Cancel sends `KILL QUERY` from a second connection, then drops the session if needed. Calls on one tab run one at a time, in order. |
+| `query(sql, {params, maxRows, maxCell})` | One statement on the tab's session (SQLite and PostgreSQL run every statement in `sql` and return the last result with rows). For PostgreSQL, `USE name` reconnects to that database and the reply carries `_database`; SQLite refuses `USE`. Values are strings or `null`; long text is `{$t, n}`, non-UTF-8 bytes `{$b, n}` (base64 prefix). |
+| `execute([{sql, params}])` | Statements in one transaction (`START TRANSACTION` on MySQL, `BEGIN` elsewhere), all or nothing: `{affected: [n…]}`. |
+| `cancel()`, `disconnect()`, `status()`, `sshHosts()` | Cancel sends `KILL QUERY` from a second connection (PostgreSQL: a cancel request; SQLite: `sqlite3_interrupt`), then drops the session if needed. Calls on one tab run one at a time, in order. |
 | `connect()` | v0.2 API: the form, then `open`. |
 
 Connections live in `~/.config/wink/databases.json` (0600), passwords in the
 login Keychain under “Wink Database”. In Blink: the app's Application
 Support `PortableApps/databases.json` and the Keychain under “Blink Database”. Each app only sees the connections it
-saved. A tab keeps one MySQL session, so `USE`, variables and temporary tables
+saved. A tab keeps one database session, so `USE`, variables and temporary tables
 persist; if the session or tunnel drops, the next query reconnects to the same
 database and the reply carries `reconnected: true`.
 
@@ -285,13 +290,24 @@ as seen from the SSH server, usually `127.0.0.1`. Tunnels use keys or your
 agent (`BatchMode=yes`); password and 2FA prompts are not supported. New host
 keys are accepted on first use. Tunnels close with the tab and when Wink quits.
 
-**Read-only** connections run `SET SESSION TRANSACTION READ ONLY` and refuse
-statements that lift it. For real protection, also use an account without
-write grants.
+**Read-only** connections run `SET SESSION TRANSACTION READ ONLY` (PostgreSQL:
+`SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`) and refuse
+statements that lift it; SQLite opens the file read-only. For real protection,
+also use an account without write grants.
+
+**SQLite** connections keep the file's full path in `database` (`~/` allowed)
+and can't use SSH. The bridge refuses `ATTACH`, `DETACH`, `VACUUM INTO`,
+`PRAGMA writable_schema`, `load_extension()` and `fts3_tokenizer()`, so an app
+reaches only the file the person chose. It adds a `REGEXP` function.
 
 Checks: `tools/check-plugins.sh` runs the URL parser checks always, and the
 bridge checks against a live server with
 `WINK_TEST_MYSQL=127.0.0.1:3306 WINK_TEST_SSH=localhost tools/check-plugins.sh`
 (user `root` without a password; load `Tests/fixtures/database-shop.sql` first).
+SQLite checks always run. PostgreSQL checks run with
+`WINK_TEST_POSTGRES=127.0.0.1:5432` (and `WINK_TEST_POSTGRES_USER`, default
+`postgres`, trusted for local sign-in; load
+`Tests/fixtures/database-shop-postgres.sql` first, which also creates the
+`scramuser` and `md5user` roles for the password checks).
 
 Starting with Wink 0.9.7, choose **Apps → Manage Apps… → Check for updates** for Spotify. Wink verifies the release against the pinned publisher certificate, stores it outside the application bundle, and loads only authenticated assets. If the installed release is missing, invalid, or not newer, Wink uses the bundled player. Generic GitHub installs cannot grant Spotify access.
