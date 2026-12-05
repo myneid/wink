@@ -3,12 +3,13 @@ import Foundation
 // Integration checks for the database bridge. SQLite always runs; the
 // servers only when set:
 //   WINK_TEST_MYSQL=127.0.0.1:33061    (user root, no password, database shop)
-//   WINK_TEST_SSH=localhost            (optional: also test SSH tunnels)
+//   WINK_TEST_SSH=localhost            (optional: also test SSH tunnels, and SQLite over SSH)
 //   WINK_TEST_POSTGRES=127.0.0.1:5432  (Tests/fixtures/database-shop-postgres.sql loaded; trust sign-in for
 //                                      WINK_TEST_POSTGRES_USER, default postgres; scramuser and md5user use passwords)
 @main struct Checks {
   @MainActor static func main() async throws {
     try await sqliteChecks()
+    try await remoteSQLiteChecks()
     try await postgresChecks()
     try await mysqlChecks()
   }
@@ -241,6 +242,147 @@ import Foundation
     catch { check(error.localizedDescription.contains("no SQLite database"), error.localizedDescription) }
     db.close()
     print("PASS: \(count) SQLite bridge checks.")
+  }
+
+  // MARK: SQLite through a sqlite3 shell (SQLite over SSH)
+
+  @MainActor static func remoteSQLiteChecks() async throws {
+    var count = 0
+    func check(_ condition: Bool, _ note: @autoclosure () -> String = "", line: Int = #line) {
+      if !condition { print("FAIL line \(line): \(note())"); exit(1) }
+      count += 1
+    }
+    func fails(_ work: () throws -> Any, _ text: String, line: Int = #line) {
+      do { _ = try work(); check(false, "should fail with \(text)", line: line) }
+      catch { check(error.localizedDescription.lowercased().contains(text.lowercased()), error.localizedDescription, line: line) }
+    }
+    // A folder whose name needs quoting in the shell.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wink-remote-sqlite \(UUID().uuidString)/it's here")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+    let file = dir.appendingPathComponent("shop.db").path
+    FileManager.default.createFile(atPath: file, contents: nil)
+    func shell(_ path: String, readOnly: Bool = false) throws -> RemoteSQLiteClient {
+      let transport = try ProcessTransport(executable: "/bin/sh", arguments: ["-c", RemoteSQLiteClient.command(path: path, readOnly: readOnly)])
+      return try RemoteSQLiteClient(transport: transport, path: path, host: "this Mac", runOnHost: { command in
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", command]
+        try? p.run()
+        p.waitUntilExit()
+      })
+    }
+    /// sqlite3 shells still open on the test file.
+    func leftover() -> Int {
+      let p = Process(), out = Pipe()
+      p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+      p.arguments = ["-f", "sqlite3 -safe -batch .*\(dir.lastPathComponent)"]
+      p.standardOutput = out
+      try? p.run(); p.waitUntilExit()
+      return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").count
+    }
+
+    let c = try shell(file)
+    check(c.serverVersion.hasPrefix("3."), c.serverVersion)
+    _ = try c.query("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL, data BLOB)")
+    var r = try c.query("INSERT INTO items (name, price, data) VALUES (?, ?, X'00FF10')", params: ["it's\nline two; -- not a comment ?", 2.5])
+    check(r.affected == 1 && r.insertID == 1, "\(r)")
+    r = try c.query("INSERT INTO items (name, price) VALUES ('b', 3), ('é', NULL)")
+    check(r.affected == 2 && r.insertID == 3, "\(r)")
+    r = try c.query("SELECT id, name, price, data, NULL AS empty, 7 / 2.0 AS half, 9e999 AS big FROM items WHERE id = ?1", params: [1])
+    let row = r.rows.first ?? []
+    check(r.columns.map(\.name) == ["id", "name", "price", "data", "empty", "half", "big"], "\(r.columns)")
+    check(r.columns.map(\.type) == ["INTEGER", "TEXT", "REAL", "BLOB", "", "REAL", "REAL"], "\(r.columns.map(\.type))")
+    check(row.count == 7 && row[0] as? String == "1" && row[1] as? String == "it's\nline two; -- not a comment ?"
+          && row[2] as? String == "2.5" && row[4] is NSNull && row[5] as? String == "3.5" && row[6] as? String == "inf", "\(row)")
+    check((row[3] as? [String: Any])?["$b"] as? String == "AP8Q" && (row[3] as? [String: Any])?["n"] as? Int == 3, "blob: \(row[3])")
+    r = try c.query("SELECT name FROM items WHERE id = 3")
+    check(r.rows.first?.first as? String == "é", "\(r.rows)")
+    // Empty results keep their columns; several statements return the last result.
+    r = try c.query("SELECT id, name AS n, name AS n FROM items WHERE 0")
+    check(r.columns.map(\.name) == ["id", "n", "n"] && r.rows.isEmpty, "\(r.columns)")
+    r = try c.query("UPDATE items SET price = 1 WHERE id > 1; /* done */ SELECT count(*) FROM items WHERE price = 1; -- trailing")
+    check(r.rows.first?.first as? String == "2", "\(r)")
+    r = try c.query("SELECT id FROM items ORDER BY id", maxRows: 2)
+    check(r.rows.count == 2 && r.truncated, "\(r)")
+    r = try c.query("CREATE TRIGGER t AFTER INSERT ON items BEGIN UPDATE items SET price = 0 WHERE id = new.id; END; DROP TRIGGER t;")
+    check(r.columns.isEmpty, "trigger body stays one statement")
+    // Transactions span calls (one shell per session).
+    _ = try c.query("BEGIN"); _ = try c.query("DELETE FROM items"); _ = try c.query("ROLLBACK")
+    check(try c.query("SELECT count(*) FROM items").rows.first?.first as? String == "3")
+
+    // Errors, placeholders, and what the shell may not do.
+    fails({ try c.query("SELEC 1") }, "syntax error")
+    fails({ try c.query("INSERT INTO items (id, name) VALUES (1, 'x')") }, "UNIQUE constraint failed")
+    fails({ try c.query("SELECT ?, '?'", params: []) }, "1 ? placeholders but 0 values")
+    fails({ try c.query("SELECT ?; SELECT ?", params: [1]) }, "first statement")
+    fails({ try c.query("SELECT 'unclosed") }, "incomplete")
+    fails({ try c.query(".shell touch /tmp/wink-pwned") }, "dot commands")
+    fails({ try c.query("-- comment\n.system touch /tmp/wink-pwned") }, "dot commands")
+    fails({ try c.query("PRAGMA writable_schema = ON") }, "writable_schema")
+    check(try c.query("SELECT 2").rows.first?.first as? String == "2", "still usable after refusals")
+    let otherPath = dir.appendingPathComponent("other.db").path.replacingOccurrences(of: "'", with: "''")
+    fails({ try c.query("ATTACH '\(otherPath)' AS other") }, "refused that and closed")
+    check(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("other.db").path))
+    c.close()
+
+    // Interrupt ends the shell quickly.
+    let slow = try shell(file)
+    let started = Date()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { slow.interrupt() }
+    do { _ = try slow.query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"); check(false) }
+    catch { check(Date().timeIntervalSince(started) < 4, "interrupt took \(Date().timeIntervalSince(started))s") }
+    try await Task.sleep(for: .milliseconds(500))
+    check(leftover() == 0, "the stopped statement is still running")
+
+    // Read-only and missing files.
+    let ro = try shell(file, readOnly: true)
+    fails({ try ro.query("DELETE FROM items") }, "readonly")
+    ro.close()
+    fails({ try shell(dir.appendingPathComponent("nope.db").path) }, "no SQLite database at")
+    fails({ try shell("~/wink-missing-\(UUID().uuidString).db") }, "no SQLite database at ~/")
+
+    // The bridge, over real SSH.
+    if let ssh = ProcessInfo.processInfo.environment["WINK_TEST_SSH"] {
+      let store = FileManager.default.temporaryDirectory.appendingPathComponent("wink-remote-sqlite-store-" + UUID().uuidString)
+      try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: store) }
+      DatabaseWorkbench.storeOverride = store.appendingPathComponent("databases.json")
+      var remote = DatabaseConnection()
+      remote.id = "remote"; remote.owner = "org.example.dbcheck"; remote.kind = "sqlite"; remote.database = file; remote.ssh = ssh
+      try JSONEncoder().encode([remote]).write(to: DatabaseWorkbench.storeOverride!)
+      let db = DatabaseWorkbench(appName: "Checks", owner: "org.example.dbcheck")
+      let opened = try await db.call("database.open", ["id": "remote"]) as! [String: Any]
+      check(opened["database"] as? String == "main" && (opened["version"] as? String)?.hasPrefix("3.") == true, "\(opened)")
+      var reply = try await db.call("database.query", ["sql": "SELECT name FROM items WHERE id = ?", "params": ["2"]]) as! [String: Any]
+      check((reply["rows"] as? [[Any]])?.first?.first as? String == "b", "\(reply)")
+      let exec = try await db.call("database.execute", ["statements": [["sql": "INSERT INTO items (name) VALUES (?)", "params": ["over ssh"]],
+                                                                       ["sql": "UPDATE items SET price = ? WHERE id = ?", "params": [NSNull(), "1"]]]]) as! [String: Any]
+      check(exec["affected"] as? [Int] == [1, 1] && exec["insertId"] as? String == "4", "\(exec)")
+      do {
+        _ = try await db.call("database.execute", ["statements": [["sql": "UPDATE items SET name = 'z'"], ["sql": "INSERT INTO items (id, name) VALUES (1, 'dup')"]]])
+        check(false)
+      } catch { check(error.localizedDescription.contains("Statement 2"), error.localizedDescription) }
+      reply = try await db.call("database.query", ["sql": "SELECT count(*) FROM items WHERE name = 'z'"]) as! [String: Any]
+      check((reply["rows"] as? [[Any]])?.first?.first as? String == "0", "rolled back: \(reply)")
+      // Cancel ends the shell; the next query reconnects.
+      let t0 = Date()
+      async let long: Any = db.call("database.query", ["sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"])
+      try await Task.sleep(for: .milliseconds(800))
+      _ = try await db.call("database.cancel", [:])
+      let stopped = try? await long
+      check(stopped == nil && Date().timeIntervalSince(t0) < 6, "cancel took \(Date().timeIntervalSince(t0))s")
+      try await Task.sleep(for: .milliseconds(800))
+      check(leftover() == 0, "the cancelled statement is still running on the server")
+      reply = try await db.call("database.query", ["sql": "SELECT count(*) FROM items"]) as! [String: Any]
+      check(reply["reconnected"] as? Bool == true && (reply["rows"] as? [[Any]])?.first?.first as? String == "4", "\(reply)")
+      do { _ = try await db.call("database.query", ["sql": "USE other"]); check(false) }
+      catch { check(error.localizedDescription.contains("one database"), error.localizedDescription) }
+      db.close()
+      SSHTunnel.closeAll()
+      print("PASS: SQLite over SSH through \(ssh)")
+    }
+    print("PASS: \(count) remote SQLite (sqlite3 shell) checks.")
   }
 
   // MARK: PostgreSQL

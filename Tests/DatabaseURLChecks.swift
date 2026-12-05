@@ -68,7 +68,14 @@ import Foundation
     var liteBack = try DatabaseURL.parse(DatabaseURL.format(lite)).connection
     liteBack.id = lite.id
     check(liteBack == lite, DatabaseURL.format(lite))
-    lite.ssh = "prod-web"; check(lite.problem != nil)
+    // SQLite over SSH: the path is on the server.
+    lite.ssh = "prod-web"; check(lite.problem == nil && lite.title == "A", lite.problem ?? "")
+    liteBack = try DatabaseURL.parse(DatabaseURL.format(lite)).connection
+    liteBack.id = lite.id
+    check(liteBack == lite && DatabaseURL.format(lite).contains("ssh=prod-web"), DatabaseURL.format(lite))
+    p = try DatabaseURL.parse("sqlite:~/app.db?ssh=deploy@web:2222")
+    check(p.connection.ssh == "deploy@web:2222" && p.connection.title == "app.db on deploy@web:2222", p.connection.title)
+    lite.ssh = "-oProxyCommand=x"; check(lite.problem != nil)
     var pg = DatabaseConnection(); pg.kind = "postgres"; pg.port = 5433; pg.user = "u"; pg.ssl = true
     check(DatabaseURL.format(pg).hasPrefix("postgresql://u@127.0.0.1:5433/?sslmode=require"), DatabaseURL.format(pg))
     var pgBack = try DatabaseURL.parse(DatabaseURL.format(pg)).connection

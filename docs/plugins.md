@@ -295,10 +295,22 @@ keys are accepted on first use. Tunnels close with the tab and when Wink quits.
 statements that lift it; SQLite opens the file read-only. For real protection,
 also use an account without write grants.
 
-**SQLite** connections keep the file's full path in `database` (`~/` allowed)
-and can't use SSH. The bridge refuses `ATTACH`, `DETACH`, `VACUUM INTO`,
+**SQLite** connections keep the file's full path in `database` (`~/` allowed).
+The bridge refuses `ATTACH`, `DETACH`, `VACUUM INTO`,
 `PRAGMA writable_schema`, `load_extension()` and `fts3_tokenizer()`, so an app
 reaches only the file the person chose. It adds a `REGEXP` function.
+
+**SQLite over SSH.** With `ssh` set, `database` is a path on that host and the
+bridge runs the host's `sqlite3 -safe -batch` (SQLite 3.37 or newer) over the
+SSH connection (`DatabaseTunnel.openCommand`; Wink runs a second `ssh` with the
+same options, Blink opens an exec channel). Safe mode blocks `.shell`/`.system`,
+`ATTACH`, `readfile`/`writefile` and extensions, and the shell quits if one is
+tried; the bridge also splits statements itself and refuses dot commands and
+`PRAGMA writable_schema`. Results come back with `.mode quote`, so types
+survive; `?` parameters are written in as literals; columns have no source
+`table`. Cancel sends the shell SIGINT through a second command (a running
+statement doesn't notice the session closing), and the next query reconnects.
+`RemoteSQLiteClient` lives in `Sources/SQLiteClient.swift`.
 
 Checks: `tools/check-plugins.sh` runs the URL parser checks always, and the
 bridge checks against a live server with
@@ -309,5 +321,7 @@ SQLite checks always run. PostgreSQL checks run with
 `postgres`, trusted for local sign-in; load
 `Tests/fixtures/database-shop-postgres.sql` first, which also creates the
 `scramuser` and `md5user` roles for the password checks).
+The remote SQLite checks run the client against this Mac's own `sqlite3`
+always, and through real SSH with `WINK_TEST_SSH`.
 
 Starting with Wink 0.9.7, choose **Apps → Manage Apps… → Check for updates** for Spotify. Wink verifies the release against the pinned publisher certificate, stores it outside the application bundle, and loads only authenticated assets. If the installed release is missing, invalid, or not newer, Wink uses the bundled player. Generic GitHub installs cannot grant Spotify access.
