@@ -427,7 +427,7 @@ hosts are missing, open Blink's folder in the Files app once.
 - `Sources/Processes.swift`: reads the arguments of processes in a tab (tmux, ssh)
 - `Sources/Settings.swift`: font, theme and option settings
 - `Sources/Updater.swift`: daily update check, download, signature checks and the install-on-quit swap
-- `Resources/wink.js`: the hterm ↔ native bridge, links, mouse-wheel and size reporting
+- `Resources/wink.js`: the hterm ↔ native bridge, links, mouse-wheel and size reporting, Nerd Font icon cells
 - `Resources/kitty.js`: the kitty graphics protocol (images, placements, Unicode placeholders)
 - `tools/wink-icat`: shows an image with the kitty protocol, in or out of tmux
 
@@ -435,6 +435,8 @@ hosts are missing, open Blink's folder in the Files app once.
 
 GPL-3.0 (see `LICENSE`), because it bundles Blink Shell's GPLv3 themes.
 hterm is BSD-licensed (`LICENSE.hterm`, from Chromium libapps 1.70).
+Symbols Nerd Font Mono (fallback for Nerd Font icons) is MIT-licensed
+(`Resources/LICENSE.SymbolsNerdFont`, from ryanoasis/nerd-fonts).
 Wink isn't affiliated with Blink Shell.
 
 ### Official plugins
