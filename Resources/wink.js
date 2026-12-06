@@ -197,6 +197,7 @@ function _pauseOutput(rest, wait) {
 
 function _writeHeld() {
   while (!_paused && _held.length) t.io.writeUTF8(_held.shift());
+  _scheduleWideSymbols();
   if (t.graphics && t.graphics.images.size) t.graphics.scheduleRender();
 }
 
@@ -267,6 +268,7 @@ const _hasSymbol = (s) => /[-]|[\udb80-\udbbf][\udc00-\udfff]/.test(s);
     if (node.nodeType === Node.ELEMENT_NODE && node.wcNode &&
         typeof text === 'string' && _isSymbol(text.codePointAt(0))) {
       node.classList.add('wink-symbol');
+      node.dataset.sym = text; // drawn by ::before when wide, see _syncCellStyle
     }
     return node;
   };
@@ -274,6 +276,29 @@ const _hasSymbol = (s) => /[-]|[\udb80-\udbbf][\udc00-\udfff]/.test(s);
 
 let _cellStyle = null;
 let _symbolScale = 0;
+let _wideScheduled = false;
+
+/**
+ * Like kitty, a symbol followed by a plain space is drawn over both cells, so
+ * icons are full size. Only drawing changes: the symbol is still one column
+ * and the space its own cell. Which symbols qualify depends on the cell after
+ * them, so re-check the visible rows after output (before the next paint).
+ */
+function _scheduleWideSymbols() {
+  if (_wideScheduled || !t) return;
+  _wideScheduled = true;
+  requestAnimationFrame(() => {
+    _wideScheduled = false;
+    for (const node of t.document_.querySelectorAll('x-row > .wink-symbol')) {
+      let next = node.nextSibling;
+      while (next && next.textContent === '') next = next.nextSibling;
+      const wide = !!next && next.textContent[0] === ' ';
+      if (node.classList.contains('wink-symbol-wide') !== wide) {
+        node.classList.toggle('wink-symbol-wide', wide);
+      }
+    }
+  });
+}
 
 /** CSS for the terminal document: symbol font and full-height cell backgrounds. */
 function _installCellStyle() {
@@ -282,6 +307,12 @@ function _installCellStyle() {
   doc.head.appendChild(_cellStyle);
   _syncCellStyle();
   t.scrollPort_.subscribe('resize', _syncCellStyle);
+  // Rows scrolled into view were laid out while elsewhere; check them too.
+  const redraw = t.scrollPort_.redraw_;
+  t.scrollPort_.redraw_ = function() {
+    redraw.apply(this, arguments);
+    _scheduleWideSymbols();
+  };
 }
 
 function _syncCellStyle() {
@@ -303,7 +334,26 @@ function _syncCellStyle() {
       // Shrunk icons sit on the baseline, below the middle of the text; a
       // shorter line box raises them 0.15em while the box keeps its height.
       '.wc-node.wink-symbol { width: var(--hterm-charsize-width);' +
-      ' line-height: calc(var(--hterm-charsize-height) - 0.3em); }';
+      ' line-height: calc(var(--hterm-charsize-height) - 0.3em); }' +
+      // Wide symbols: the cell keeps its text (for selection and copy) but
+      // hides it, and ::before draws the glyph centred over this cell and the
+      // next: 85% of what two cells and the row height allow, so icons don't
+      // touch the rows above and below or the text after them. The face below
+      // has no size-adjust, and its ascent/descent are set so the line box is
+      // centred on the icons (they span about -0.2em to 0.8em).
+      `@font-face { font-family: "Wink Symbols Wide"; src: url("${url}") format("truetype");` +
+      ' ascent-override: 80%; descent-override: 20%; line-gap-override: 0%; }' +
+      '.wc-node.wink-symbol-wide { position: relative; z-index: 1;' +
+      ' -webkit-text-fill-color: transparent; }' +
+      '.wc-node.wink-symbol-wide::before { content: attr(data-sym);' +
+      ' position: absolute; left: 0; top: 0;' +
+      ' width: calc(var(--hterm-charsize-width) * 2); height: var(--hterm-charsize-height);' +
+      ' display: flex; align-items: center; justify-content: center;' +
+      ' font-family: "Wink Symbols Wide";' +
+      ' font-size: calc(min(var(--hterm-charsize-width) * 2, var(--hterm-charsize-height)) * 0.85);' +
+      ' line-height: 1; -webkit-text-fill-color: currentColor; pointer-events: none; }' +
+      // The cursor stays on top of a symbol drawn into its cell.
+      '.cursor-node { z-index: 2; }';
 }
 
 function _syncBackground() {
@@ -559,6 +609,7 @@ window.wink = {
       return;
     }
     t.io.writeUTF8(text);
+    _scheduleWideSymbols();
     if (t.graphics.images.size) t.graphics.scheduleRender();
   },
 
