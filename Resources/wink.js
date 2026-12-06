@@ -217,6 +217,95 @@ function _readImageFile(medium, path, offset, size) {
   });
 }
 
+// Nerd Font / codicon icons live in the Private Use Area, which most fonts
+// leave empty. Like kitty, Wink bundles Symbols Nerd Font Mono and lists it
+// last in the font-family chain (Settings.swift), so it only fills glyphs the
+// main font lacks. Its glyphs are a full em wide, though, and hterm cells are
+// ~0.6em: size-adjust shrinks the font to one cell, and each PUA character gets
+// its own one-cell box (as kitty.js does for image placeholders) so a font with
+// a different advance can never push the rest of the row out of line.
+const SYMBOLS_FONT = 'Symbols Nerd Font Mono';
+const _isSymbol = (c) => (c >= 0xe000 && c <= 0xf8ff) || (c >= 0xf0000 && c <= 0xffffd);
+const _hasSymbol = (s) => /[-]|[\udb80-\udbbf][\udc00-\udfff]/.test(s);
+
+(() => {
+  const split = hterm.TextAttributes.splitWidecharString;
+  hterm.TextAttributes.splitWidecharString = function(str) {
+    const tokens = split.apply(this, arguments);
+    if (!_hasSymbol(str)) return tokens;
+    const out = [];
+    const plain = (text) => ({
+      str: text, asciiNode: !/[^\x00-\x7f]/.test(text), wcStrWidth: lib.wc.strWidth(text),
+    });
+    for (const token of tokens) {
+      if (token.wcNode || !_hasSymbol(token.str)) {
+        out.push(token);
+        continue;
+      }
+      const s = token.str;
+      let start = 0;
+      for (let i = 0; i < s.length;) {
+        const c = s.codePointAt(i);
+        const n = c > 0xffff ? 2 : 1;
+        if (!_isSymbol(c)) { i += n; continue; }
+        if (i > start) out.push(plain(s.slice(start, i)));
+        let j = i + n; // take combining marks along
+        while (j < s.length && lib.wc.charWidth(s.codePointAt(j)) === 0) {
+          j += s.codePointAt(j) > 0xffff ? 2 : 1;
+        }
+        out.push({str: s.slice(i, j), wcNode: true, asciiNode: false, wcStrWidth: 1});
+        start = i = j;
+      }
+      if (start < s.length) out.push(plain(s.slice(start)));
+    }
+    return out;
+  };
+
+  const create = hterm.TextAttributes.prototype.createContainer;
+  hterm.TextAttributes.prototype.createContainer = function(text) {
+    const node = create.apply(this, arguments);
+    if (node.nodeType === Node.ELEMENT_NODE && node.wcNode &&
+        typeof text === 'string' && _isSymbol(text.codePointAt(0))) {
+      node.classList.add('wink-symbol');
+    }
+    return node;
+  };
+})();
+
+let _cellStyle = null;
+let _symbolScale = 0;
+
+/** CSS for the terminal document: symbol font and full-height cell backgrounds. */
+function _installCellStyle() {
+  const doc = t.document_;
+  _cellStyle = doc.createElement('style');
+  doc.head.appendChild(_cellStyle);
+  _syncCellStyle();
+  t.scrollPort_.subscribe('resize', _syncCellStyle);
+}
+
+function _syncCellStyle() {
+  const fontPx = parseFloat(_prefs.get('font-size')) || 14;
+  const cell = t.scrollPort_.characterSize.width;
+  const scale = cell > 0 ? Math.round(cell / fontPx * 10000) / 100 : 60;
+  if (scale === _symbolScale) return;
+  _symbolScale = scale;
+  const url = new URL('SymbolsNerdFontMono-Regular.ttf', document.baseURI).href;
+  _cellStyle.textContent =
+      `@font-face { font-family: "${SYMBOLS_FONT}"; src: url("${url}") format("truetype");` +
+      ` size-adjust: ${scale}%; }` +
+      // Spans are inline, so their background only covers the glyph box and
+      // the row's leading shows through as a strip between rows of colored
+      // lines. As one-row-tall inline blocks they fill the whole row; the
+      // text sits on the same baseline, so spacing doesn't change.
+      'x-row > span { display: inline-block; vertical-align: top;' +
+      ' height: var(--hterm-charsize-height); }' +
+      // Shrunk icons sit on the baseline, below the middle of the text; a
+      // shorter line box raises them 0.15em while the box keeps its height.
+      '.wc-node.wink-symbol { width: var(--hterm-charsize-width);' +
+      ' line-height: calc(var(--hterm-charsize-height) - 0.3em); }';
+}
+
 function _syncBackground() {
   const bg = _prefs.get('background-color');
   document.documentElement.style.backgroundColor = bg;
@@ -435,6 +524,7 @@ window.wink = {
         readFile: _readImageFile,
       });
       t.installKeyboard();
+      _installCellStyle();
       _clearLinkHover = _installLinks();
       // ⌘ belongs to macOS: keep hterm from treating it as Meta so WebKit hands
       // the event back to the app's menu bar (⌘T, ⌘W, ⌘C, ⌘V, ...).

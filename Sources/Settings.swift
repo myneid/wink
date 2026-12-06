@@ -6,7 +6,10 @@ final class Settings {
   static let shared = Settings()
   private let d = UserDefaults.standard
 
-  static let defaultFontFamily = "ui-monospace, Menlo, monospace"
+  /// Bundled in Resources and loaded by wink.js. Last in every chain, so it
+  /// only supplies the Nerd Font / codicon icons the main font lacks.
+  static let symbolsFontFamily = "\"Symbols Nerd Font Mono\""
+  static let defaultFontFamily = "ui-monospace, Menlo, monospace, " + symbolsFontFamily
 
   var fontSize: Int {
     get {
@@ -19,7 +22,9 @@ final class Settings {
   /// CSS font-family. Uses Blink's font name first when it's set, falling back
   /// to the system monospace font if that font isn't installed on this Mac.
   var fontFamily: String {
-    if let custom = d.string(forKey: "fontFamily") { return custom }
+    if let custom = d.string(forKey: "fontFamily") {
+      return custom.contains("Symbols Nerd Font") ? custom : custom + ", " + Self.symbolsFontFamily
+    }
     if let blink = BlinkConfig.shared.appearance.fontName, !blink.isEmpty {
       return "\"\(blink)\", " + Self.defaultFontFamily
     }
