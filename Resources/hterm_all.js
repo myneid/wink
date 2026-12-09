@@ -17751,6 +17751,13 @@ hterm.VT.CSI['m'] = function(parseState) {
         attrs.backgroundSource = attrs.SRC_DEFAULT;
       }
 
+    } else if (arg == 58) {
+      // Consume underline color as a unit. Its RGB components are not SGR
+      // commands: treating zero as reset loses the Kitty placeholder image ID.
+      var mode = parseState.iarg(i + 1, 0);
+      if (mode == 2) i += 4;
+      else if (mode == 5) i += 2;
+
     } else if (arg >= 90 && arg <= 97) {
       attrs.foregroundSource = arg - 90 + 8;
 
