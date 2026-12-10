@@ -141,39 +141,48 @@ final class BellStore {
     return bells.first(where: \.isDefault)
   }
 
-  // MARK: - Test ring
+  // MARK: - Sending
 
-  /// Sends a plain (unencrypted) loud message, the way `curl` does. Returns a
-  /// short human answer. A bell set to require encryption refuses it (422).
-  func testRing(_ bell: Bell, completion: @escaping (String) -> Void) {
+  /// Sends a plain (unencrypted) JSON message, the way `curl` does. A bell
+  /// set to require encryption refuses it (422): a sender holding only the
+  /// BLINK_BELL value doesn't know the bell_id the encryption AAD needs.
+  /// Completes on the main queue with the HTTP status (0: no answer).
+  func send(_ bell: Bell, message: [String: Any],
+            completion: @escaping (Int, (reply: [String: Any]?, error: Error?)) -> Void) {
     guard let value = value(of: bell), let url = URL(string: relayURL + "/r") else {
-      completion("This bell's value is missing from the Keychain.")
+      completion(-1, (nil, nil))
       return
     }
     var request = URLRequest(url: url, timeoutInterval: 10)
     request.httpMethod = "POST"
     request.setValue("Bearer \(Self.token(of: value))", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    let host = Host.current().localizedName ?? "this Mac"
-    request.httpBody = try? JSONSerialization.data(withJSONObject: [
-      "title": "Wink test ring", "body": "Sent from Wink on \(host)", "state": "ok", "ring": true,
-    ])
+    request.httpBody = try? JSONSerialization.data(withJSONObject: message)
     URLSession.shared.dataTask(with: request) { data, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
       let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-      let message: String
-      switch status {
-      case 202:
-        let delivered = reply?["delivered"].map { "\($0)" } ?? "?"
-        message = "Rung. Devices reached: \(delivered)."
-      case 404: message = "The relay doesn't know this bell: it was deleted, rekeyed or purged. Copy a fresh line from Blink."
-      case 422: message = "The bell refused a plain message. It's probably set to require encryption, which Wink's test ring doesn't do."
-      case 429: message = "The bell's message quota is used up; try again later."
-      case 0: message = "Couldn't reach \(self.relayURL): \(error?.localizedDescription ?? "no response")."
-      default: message = "The relay answered \(status)."
-      }
-      DispatchQueue.main.async { completion(message) }
+      DispatchQueue.main.async { completion(status, (reply, error)) }
     }.resume()
+  }
+
+  /// A loud test message. Completes with a short human answer.
+  func testRing(_ bell: Bell, completion: @escaping (String) -> Void) {
+    let host = Host.current().localizedName ?? "this Mac"
+    send(bell, message: [
+      "title": "Wink test ring", "body": "Sent from Wink on \(host)", "state": "ok", "ring": true,
+    ]) { status, result in
+      switch status {
+      case -1: completion("This bell's value is missing from the Keychain.")
+      case 202:
+        let delivered = result.reply?["delivered"].map { "\($0)" } ?? "?"
+        completion("Rung. Devices reached: \(delivered).")
+      case 404: completion("The relay doesn't know this bell: it was deleted, rekeyed or purged. Copy a fresh line from Blink.")
+      case 422: completion("The bell refused a plain message. It's probably set to require encryption, which Wink's test ring doesn't do.")
+      case 429: completion("The bell's message quota is used up; try again later.")
+      case 0: completion("Couldn't reach \(self.relayURL): \(result.error?.localizedDescription ?? "no response").")
+      default: completion("The relay answered \(status).")
+      }
+    }
   }
 }
 

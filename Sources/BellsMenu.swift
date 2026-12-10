@@ -26,6 +26,9 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     }
     menu.addItem(.separator())
     add("Add Bell from Clipboard…", #selector(addFromClipboard(_:)), to: menu)
+    let rings = add("Ring When a Program Needs You", #selector(toggleProgramStatusRings(_:)), to: menu)
+    rings.state = ProgramStatusAlerts.shared.ringsEnabled ? .on : .off
+    rings.toolTip = "When a program in a tab reports it's blocked, done or failed (OSC 7501) and you've been away from the Mac, ring that tab's bell."
     add("About Bells", #selector(openHelp(_:)), to: menu)
   }
 
@@ -124,6 +127,10 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     guard a.runModal() == .alertFirstButtonReturn else { return }
     bell.hosts = hostList(hosts.stringValue)
     store.update(bell)
+  }
+
+  @objc private func toggleProgramStatusRings(_ sender: Any?) {
+    ProgramStatusAlerts.shared.ringsEnabled.toggle()
   }
 
   @objc private func testRing(_ sender: Any?) {
