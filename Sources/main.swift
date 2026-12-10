@@ -134,8 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       let item = fontsMenu.addItem(withTitle: name, action: #selector(selectFont(_:)), keyEquivalent: "")
       item.representedObject = name
       item.state = name == current && reset.state == .off ? .on : .off
-      if let font = NSFont(name: name, size: NSFont.systemFontSize) ?? NSFontManager.shared.font(
-           withFamily: name, traits: [], weight: 5, size: NSFont.systemFontSize) {
+      if let font = Settings.previewFont(name, size: NSFont.systemFontSize) {
         item.attributedTitle = NSAttributedString(string: name, attributes: [.font: font])
       }
     }

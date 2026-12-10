@@ -59,7 +59,8 @@ final class Settings {
 
   /// Fixed-pitch font families installed on this Mac, minus the bundled ones.
   var installedMonospaceFonts: [String] {
-    let skip = Set(Self.bundledFonts + ["Symbols Nerd Font Mono", "Apple Color Emoji"])
+    let skip = Set(Self.bundledFonts + Array(Self.registeredFamilies.values)
+                   + ["Symbols Nerd Font Mono", "Apple Color Emoji"])
     var families = Set<String>()
     for name in NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? [] {
       guard let family = NSFont(name: name, size: 12)?.familyName,
@@ -69,12 +70,28 @@ final class Settings {
     return families.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
   }
 
+  /// Bundled font name -> the family AppKit registered it under. Blink's
+  /// Powerline builds are named e.g. "Source Code Pro for Powerline".
+  private(set) static var registeredFamilies: [String: String] = [:]
+
+  /// AppKit font for previewing `name` in the menu, if it's available.
+  static func previewFont(_ name: String, size: CGFloat) -> NSFont? {
+    NSFontManager.shared.font(withFamily: registeredFamilies[name] ?? name, traits: [], weight: 5, size: size)
+  }
+
   /// Makes the bundled fonts available to AppKit too, so the menu can preview them.
-  static func registerBundledFonts() {
-    let dir = Bundle.main.resourceURL!.appendingPathComponent("Fonts")
+  static func registerBundledFonts(in dir: URL = Bundle.main.resourceURL!.appendingPathComponent("Fonts")) {
     let urls = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
       .filter { ["ttf", "otf", "woff2"].contains($0.pathExtension) }
     CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
+    for url in urls {
+      let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] ?? []
+      for d in descriptors {
+        guard let family = CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute) as? String,
+              let name = bundledFonts.first(where: { family.hasPrefix($0) }) else { continue }
+        registeredFamilies[name] = family
+      }
+    }
   }
 
   /// Keep a Blink-readable copy of ~/.ssh/config in Blink's iCloud Drive.
