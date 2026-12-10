@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   private let fontsMenu = NSMenu(title: "Font")
 
   func applicationDidFinishLaunching(_ note: Notification) {
+    ProgramStatusAlerts.shared.install()
     BlinkConfig.shared.reload()
     Settings.registerBundledFonts()
     DatabaseWorkbench.sshHosts = {

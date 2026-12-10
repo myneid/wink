@@ -254,8 +254,22 @@ failed. Wink:
   ```
 
 Wink answers the protocol's feature query, and a new prompt (OSC 133;A) or a
-terminal reset clears working and blocked statuses. Inside tmux the sequences
-only get through when the program wraps them for passthrough.
+terminal reset clears working and blocked statuses.
+
+tmux drops sequences it doesn't know, OSC 7501 included, so inside tmux a
+program has to wrap them for passthrough, and tmux has to allow it
+(`set -g allow-passthrough on` in `~/.tmux.conf`; `all` also covers panes
+you aren't looking at, tmux 3.4 or later). A shell helper that does both
+cases:
+
+```bash
+ps7501() {
+  local seq=$'\e]7501;'"$1"$'\a'
+  [ -n "$TMUX" ] && seq=$'\ePtmux;'"${seq//$'\e'/$'\e\e'}"$'\e\\'
+  printf '%s' "$seq" > /dev/tty
+}
+# ps7501 'state=blocked:kind=permission:app=claude'
+```
 
 ## Hosts
 

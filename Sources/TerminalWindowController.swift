@@ -14,7 +14,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   /// What the terminal titled itself, before the program status badge.
   private var terminalTitle: String
   private var programStatus: ProgramStatus?
-  private let tabID = UUID().uuidString
+  /// Names this tab in its program status notifications.
+  let tabID = UUID().uuidString
 
   private var pid: pid_t = 0
   private var masterFD: Int32 = -1
