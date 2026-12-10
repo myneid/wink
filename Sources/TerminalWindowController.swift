@@ -11,6 +11,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   private var lastTerminalBell = -Double.infinity
   private var bellReplies: [Date] = [] // for the 5-per-minute limit
   private let initialTitle: String
+  /// What the terminal titled itself, before the program status badge.
+  private var terminalTitle: String
+  private var programStatus: ProgramStatus?
+  private let tabID = UUID().uuidString
 
   private var pid: pid_t = 0
   private var masterFD: Int32 = -1
@@ -44,6 +48,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     self.command = command
     self.host = host
     initialTitle = title ?? (Self.userShell as NSString).lastPathComponent
+    terminalTitle = initialTitle
 
     let config = WKWebViewConfiguration()
     config.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -67,7 +72,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     webView.navigationDelegate = self
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
       guard let self, let t = wv.title, !t.isEmpty else { return }
-      self.window?.title = t
+      self.terminalTitle = t
+      self.applyTitle()
     }
 
     let res = Bundle.main.resourceURL!
@@ -132,6 +138,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
           center.add(UNNotificationRequest(identifier: "terminal-bell", content: content, trigger: nil))
         }
       }
+    case "programStatus":
+      let status = ProgramStatus(body["summary"])
+      programStatus = status
+      applyTitle()
+      if let status, body["notify"] as? Bool == true {
+        ProgramStatusAlerts.shared.report(status, tab: tabID, tabTitle: terminalTitle,
+                                          focused: NSApp.isActive && window?.isKeyWindow == true) { [weak self] in
+          self?.tabBell()
+        }
+      }
     case "bellQuery":
       if let nonce = body["nonce"] as? String { answerBellQuery(nonce: nonce) }
     case "copy":
@@ -177,11 +193,25 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     bellReplies = bellReplies.filter { now.timeIntervalSince($0) < 60 }
     guard bellReplies.count < 5 else { return }
 
-    let remote = BellHostDetection.remoteHost(foregroundPID: tcgetpgrp(masterFD))
-    let bells = BellStore.shared
-    guard let bell = bells.bell(forHost: remote ?? host), let value = bells.value(of: bell) else { return }
+    guard let (bell, _) = tabBell(), let value = BellStore.shared.value(of: bell) else { return }
     bellReplies.append(now)
     write(Data("\u{1b}]1337;BlinkBell=reply;nonce=\(nonce);value=\(value)\u{1b}\\".utf8))
+  }
+
+  /// The bell for the host this tab is talking to: the ssh/mosh host in the
+  /// foreground, else the tab's Hosts-menu host, else the default. Also
+  /// returns the foreground ssh/mosh host, if any.
+  private func tabBell() -> (Bell, String?)? {
+    guard masterFD >= 0 else { return nil }
+    let remote = BellHostDetection.remoteHost(foregroundPID: tcgetpgrp(masterFD))
+    guard let bell = BellStore.shared.bell(forHost: remote ?? host) else { return nil }
+    return (bell, remote ?? host)
+  }
+
+  // MARK: - Program status (OSC 7501)
+
+  private func applyTitle() {
+    window?.title = programStatus?.badge.map { "\($0) \(terminalTitle)" } ?? terminalTitle
   }
 
   // MARK: - Fit to tmux
@@ -448,6 +478,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   func windowWillClose(_ notification: Notification) {
     terminate()
     titleObservation = nil
+    ProgramStatusAlerts.shared.tabClosed(tabID)
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "wink")
     Self.all.removeAll { $0 === self }
     onClose?()
@@ -455,6 +486,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
 
   func windowDidBecomeKey(_ notification: Notification) {
     if ready { focusTerminal() }
+    ProgramStatusAlerts.shared.tabFocused(tabID)
   }
 
   func windowDidResignKey(_ notification: Notification) {

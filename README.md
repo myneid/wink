@@ -229,6 +229,34 @@ defaults write sh.wink.Wink BellRelay https://staging.example
 
 Tabs then also get `BLINK_BELL_RELAY`, so `ring` uses the same relay.
 
+### Program status (OSC 7501)
+
+Programs that speak the [Program Status
+Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+(OSC 7501, spec rev 0.4), such as coding agents, tell the terminal whether
+they're working, blocked on you (permission, a question, a sign-in), done or
+failed. Wink:
+
+- puts the most urgent status on the tab: `◐ 40%` working, `⚠︎` blocked,
+  `✓` done, `✗` failed;
+- notifies you when a program in a tab you aren't looking at becomes blocked,
+  finishes or fails;
+- when you've been away from the Mac for 2 minutes (no keyboard or mouse),
+  also rings that tab's bell, chosen the same way as for the bell query, so it
+  reaches your phone. The ring says which program and what it needs (for
+  example "claude needs permission"), and the host. It never includes the
+  program's own message, because Wink's rings aren't encrypted. Turn it off
+  with **Bells ▸ Ring When a Program Needs You**. To change how long counts as
+  away:
+
+  ```bash
+  defaults write sh.wink.Wink ProgramStatusAwaySeconds 300
+  ```
+
+Wink answers the protocol's feature query, and a new prompt (OSC 133;A) or a
+terminal reset clears working and blocked statuses. Inside tmux the sequences
+only get through when the program wraps them for passthrough.
+
 ## Hosts
 
 The Hosts menu lists two groups:

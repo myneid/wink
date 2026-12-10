@@ -1,0 +1,159 @@
+import AppKit
+import UserNotifications
+
+// OSC 7501 program status (spec rev 0.4): programs such as coding agents say
+// what they're doing (working, blocked on you, done, failed). wink.js keeps
+// each tab's records and hands over the most urgent one. Wink then
+//   - puts it on the tab title as a badge,
+//   - notifies when a program in a tab you aren't looking at needs you,
+//     finishes or fails,
+//   - and, when you've been away from the Mac for a while, rings the tab's
+//     Blink Bell so it reaches your phone.
+// A ring carries only the program name, what it needs and the host: never
+// the program's own title or message, because Wink's rings are plain text.
+
+struct ProgramStatus: Equatable {
+  enum State: String { case idle, working, done, blocked, error }
+
+  let state: State
+  let kind: String?     // blocked only: permission, question or auth
+  let app: String?      // [A-Za-z0-9_.+-]{1,32}, checked in wink.js
+  let title: String?
+  let message: String?
+  let progress: Int?
+
+  init?(_ any: Any?) {
+    guard let d = any as? [String: Any], let s = d["state"] as? String, let state = State(rawValue: s) else {
+      return nil
+    }
+    self.state = state
+    kind = d["kind"] as? String
+    app = d["app"] as? String
+    title = d["title"] as? String
+    message = d["msg"] as? String
+    progress = d["progress"] as? Int
+  }
+
+  /// Shown before the tab's title.
+  var badge: String? {
+    switch state {
+    case .idle: return nil
+    case .working: return progress.map { "◐ \($0)%" } ?? "◐"
+    case .blocked: return "⚠︎"
+    case .done: return "✓"
+    case .error: return "✗"
+    }
+  }
+
+  /// "claude needs permission", "make finished", …
+  var headline: String {
+    let who = app ?? "A program"
+    switch state {
+    case .blocked:
+      switch kind {
+      case "permission": return "\(who) needs permission"
+      case "question": return "\(who) has a question"
+      case "auth": return "\(who) needs you to sign in"
+      default: return "\(who) needs you"
+      }
+    case .done: return "\(who) finished"
+    case .error: return "\(who) failed"
+    case .working: return "\(who) is working"
+    case .idle: return "\(who) is idle"
+    }
+  }
+
+  /// The Blink Bell state for this one.
+  var bellState: String {
+    switch state {
+    case .idle: return "idle"
+    case .working: return "busy"
+    case .done: return "ok"
+    case .blocked: return "attention"
+    case .error: return "error"
+    }
+  }
+}
+
+/// Notifications and bell rings for program status, rate-limited per tab.
+final class ProgramStatusAlerts {
+  static let shared = ProgramStatusAlerts()
+
+  /// Bells ▸ Ring Bell When a Program Needs You. On unless turned off.
+  var ringsEnabled: Bool {
+    get { UserDefaults.standard.object(forKey: "ProgramStatusRings") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "ProgramStatusRings") }
+  }
+
+  /// How long without keyboard or mouse input counts as away from the Mac.
+  /// `defaults write sh.wink.Wink ProgramStatusAwaySeconds 300` to change.
+  var awaySeconds: TimeInterval {
+    let v = UserDefaults.standard.double(forKey: "ProgramStatusAwaySeconds")
+    return v > 0 ? v : 120
+  }
+
+  private var lastNotification: [String: TimeInterval] = [:]
+  private var lastRing: [String: TimeInterval] = [:]
+
+  /// `tab` identifies the tab for rate limits and for replacing its
+  /// notification. `focused`: the tab is in front of you.
+  func report(_ status: ProgramStatus, tab: String, tabTitle: String, focused: Bool,
+              bell: () -> (Bell, String?)?) {
+    let now = ProcessInfo.processInfo.systemUptime
+    if !focused, now - (lastNotification[tab] ?? -.infinity) >= 3 {
+      lastNotification[tab] = now
+      notify(status, tab: tab, tabTitle: tabTitle)
+    }
+    if ringsEnabled, idleSeconds() >= awaySeconds, now - (lastRing[tab] ?? -.infinity) >= 30,
+       let (bell, remote) = bell() {
+      lastRing[tab] = now
+      ring(status, bell: bell, host: remote)
+    }
+  }
+
+  /// Drops the tab's notification once you're looking at it.
+  func tabFocused(_ tab: String) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier(tab)])
+  }
+
+  func tabClosed(_ tab: String) {
+    lastNotification[tab] = nil
+    lastRing[tab] = nil
+  }
+
+  private func identifier(_ tab: String) -> String { "program-status-" + tab }
+
+  private func notify(_ status: ProgramStatus, tab: String, tabTitle: String) {
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+      guard granted else { return }
+      let content = UNMutableNotificationContent()
+      content.title = status.headline
+      content.subtitle = tabTitle
+      // Already checked for control characters and bidi overrides in wink.js.
+      content.body = status.message ?? status.title ?? ""
+      if status.state == .blocked || status.state == .error { content.sound = .default }
+      content.threadIdentifier = self.identifier(tab)
+      center.add(UNNotificationRequest(identifier: self.identifier(tab), content: content, trigger: nil))
+    }
+  }
+
+  private func ring(_ status: ProgramStatus, bell: Bell, host: String?) {
+    let place = host ?? Host.current().localizedName ?? "this Mac"
+    var meta: [String: Any] = ["source": "osc7501", "status": status.state.rawValue]
+    if let app = status.app { meta["app"] = app }
+    if let kind = status.kind { meta["kind"] = kind }
+    BellStore.shared.send(bell, message: [
+      "title": status.headline, "body": "On \(place), via Wink",
+      "state": status.bellState, "ring": true, "meta": meta,
+    ]) { status, _ in
+      if status != 202 { NSLog("wink: program status ring answered \(status)") }
+    }
+  }
+
+  /// Seconds since the last keyboard, mouse or trackpad input anywhere.
+  private func idleSeconds() -> TimeInterval {
+    guard let any = CGEventType(rawValue: UInt32.max) else { return 0 }
+    return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+  }
+}
