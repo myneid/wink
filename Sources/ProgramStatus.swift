@@ -76,8 +76,38 @@ struct ProgramStatus: Equatable {
 }
 
 /// Notifications and bell rings for program status, rate-limited per tab.
-final class ProgramStatusAlerts {
+/// Also Wink's notification center delegate: without one, macOS drops every
+/// banner while Wink is the frontmost app, which includes looking at another
+/// Wink tab.
+final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   static let shared = ProgramStatusAlerts()
+
+  /// Call at launch, so a click on a notification that launched Wink lands.
+  func install() {
+    UNUserNotificationCenter.current().delegate = self
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                              withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    // Posted only for tabs you aren't looking at, so show them.
+    completionHandler([.banner, .list, .sound])
+  }
+
+  /// A click on a program status notification brings its tab forward.
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                              withCompletionHandler completionHandler: @escaping () -> Void) {
+    let id = response.notification.request.identifier
+    DispatchQueue.main.async {
+      if id.hasPrefix("program-status-") {
+        let tab = String(id.dropFirst("program-status-".count))
+        if let controller = TerminalWindowController.all.first(where: { $0.tabID == tab }) {
+          NSApp.activate(ignoringOtherApps: true)
+          controller.window?.makeKeyAndOrderFront(nil)
+        }
+      }
+      completionHandler()
+    }
+  }
 
   /// Bells ▸ Ring Bell When a Program Needs You. On unless turned off.
   var ringsEnabled: Bool {
