@@ -356,6 +356,39 @@ function _syncCellStyle() {
       '.cursor-node { z-index: 2; }';
 }
 
+// Blink's bundled fonts (Resources/Fonts). hterm measures the cell size as
+// soon as font-family changes, and a web font that hasn't loaded yet measures
+// as the fallback, so _syncFont waits for the faces and then measures again.
+let _bundledFonts = null;
+function _installBundledFonts() {
+  const doc = t.document_;
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = new URL('Fonts/fonts.css', document.baseURI).href;
+  _bundledFonts = new Promise((resolve) => { link.onload = link.onerror = resolve; });
+  doc.head.appendChild(link);
+}
+
+async function _syncFont() {
+  await _bundledFonts;
+  const px = parseFloat(_prefs.get('font-size')) || 14;
+  const spec = `${px}px ${_prefs.get('font-family')}`;
+  try {
+    await Promise.race([
+      Promise.all([t.document_.fonts.load(spec), t.document_.fonts.load('bold ' + spec)]),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  } catch (e) {
+    console.error(e);
+  }
+  t.syncFontFamily();
+  // hterm only refreshes these on a font-size change; the cursor and the
+  // symbol/placeholder cells are sized from them.
+  const size = t.scrollPort_.characterSize;
+  t.setCssVar('charsize-width', size.width + 'px');
+  t.setCssVar('charsize-height', size.height + 'px');
+}
+
 function _syncBackground() {
   const bg = _prefs.get('background-color');
   document.documentElement.style.backgroundColor = bg;
@@ -585,11 +618,15 @@ window.wink = {
       }
       t.setCursorVisible(true);
       _syncBackground();
-      for (const chunk of _pending) t.io.writeUTF8(chunk);
-      _pending.length = 0;
-      _ready = true;
-      _post('ready', _resizeMessage(t.screenSize.width, t.screenSize.height));
-      t.focus();
+      _installBundledFonts();
+      // Start the shell at the size the chosen font gives, not the fallback's.
+      _syncFont().then(() => {
+        for (const chunk of _pending) t.io.writeUTF8(chunk);
+        _pending.length = 0;
+        _ready = true;
+        _post('ready', _resizeMessage(t.screenSize.width, t.screenSize.height));
+        t.focus();
+      });
     };
     t.decorate(document.getElementById('terminal'));
   },
@@ -621,6 +658,15 @@ window.wink = {
 
   setFontSize(size) {
     term_set('font-size', size);
+    setTimeout(() => {
+      _post('resize', _resizeMessage(t.screenSize.width, t.screenSize.height));
+      if (t.graphics) t.graphics.scheduleRender();
+    }, 100);
+  },
+  async setFontFamily(family) {
+    term_set('font-family', family);
+    await _syncFont();
+    // hterm updates screenSize after the re-measure settles (see setFontSize).
     setTimeout(() => {
       _post('resize', _resizeMessage(t.screenSize.width, t.screenSize.height));
       if (t.graphics) t.graphics.scheduleRender();

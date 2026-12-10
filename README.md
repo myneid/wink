@@ -25,7 +25,9 @@ a real PTY running your login shell, and native macOS tabs.
   the Apps menu, with GitHub-link installation and a portable Blink/Wink API. Optional official plugins, including Browser Console and Spotify, can be installed from Apps → Manage Apps. Build a shell-free terminal UI with the [hterm TUI Starter](docs/plugins.md#build-an-hterm-tui). See [plugin development](docs/plugins.md) and the [Spotify plugin source](https://github.com/myneid/wink-spotify).
 - **Blink Bell:** bells you make in Blink go into Wink's tabs, so `ring` and
   long-command hooks in Wink (locally or over ssh) ring your Blink devices.
-- **Themes:** Blink's themes and fonts.
+- **Themes and fonts:** Blink's themes, and its bundled fonts (DejaVu Sans Mono,
+  Fira Code, Iosevka, JetBrains Mono, Menlo, Roboto Mono, Source Code Pro) plus
+  any monospace font installed on your Mac, picked from View → Font.
 - **Updates:** checks for a new version once a day and installs it when you
   quit, or right away if you choose.
 
@@ -437,6 +439,9 @@ GPL-3.0 (see `LICENSE`), because it bundles Blink Shell's GPLv3 themes.
 hterm is BSD-licensed (`LICENSE.hterm`, from Chromium libapps 1.70).
 Symbols Nerd Font Mono (fallback for Nerd Font icons) is MIT-licensed
 (`Resources/LICENSE.SymbolsNerdFont`, from ryanoasis/nerd-fonts).
+The terminal fonts in `Resources/Fonts`, copied from Blink Shell, are under the
+SIL Open Font License, Apache 2.0 (Roboto Mono) and the Bitstream Vera/DejaVu
+license (`Resources/LICENSE.Fonts`).
 Wink isn't affiliated with Blink Shell.
 
 ### Official plugins

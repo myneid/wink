@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 // Appearance settings. Until you change something in Wink, it follows Blink's
 // theme and font size.
@@ -19,16 +19,62 @@ final class Settings {
     set { d.set(min(max(newValue, 8), 48), forKey: "fontSize") }
   }
 
-  /// CSS font-family. Uses Blink's font name first when it's set, falling back
-  /// to the system monospace font if that font isn't installed on this Mac.
+  /// Blink's bundled fonts, shipped in Resources/Fonts (declared in
+  /// Fonts/fonts.css). Menlo comes with macOS.
+  static let bundledFonts = [
+    "DejaVu Sans Mono", "Fira Code", "Iosevka", "JetBrains Mono", "Menlo", "Roboto Mono", "Source Code Pro",
+  ]
+
+  /// The font picked in View ▸ Font, else Blink's; nil means the system monospace font.
+  var fontName: String? {
+    get {
+      if let name = d.string(forKey: "fontName") { return name.isEmpty ? nil : name }
+      if let blink = BlinkConfig.shared.appearance.fontName, !blink.isEmpty { return blink }
+      return nil
+    }
+    set {
+      // A pick from the menu replaces a hand-set fontFamily.
+      d.removeObject(forKey: "fontFamily")
+      d.set(newValue ?? "", forKey: "fontName")
+    }
+  }
+
+  /// Back to following Blink's font.
+  func resetFontName() {
+    d.removeObject(forKey: "fontFamily")
+    d.removeObject(forKey: "fontName")
+  }
+
+  /// CSS font-family: a hand-set `fontFamily` default, else `fontName`, falling
+  /// back to the system monospace font if that font isn't available.
   var fontFamily: String {
     if let custom = d.string(forKey: "fontFamily") {
       return custom.contains("Symbols Nerd Font") ? custom : custom + ", " + Self.symbolsFontFamily
     }
-    if let blink = BlinkConfig.shared.appearance.fontName, !blink.isEmpty {
-      return "\"\(blink)\", " + Self.defaultFontFamily
+    if let name = fontName {
+      return "\"\(name)\", " + Self.defaultFontFamily
     }
     return Self.defaultFontFamily
+  }
+
+  /// Fixed-pitch font families installed on this Mac, minus the bundled ones.
+  var installedMonospaceFonts: [String] {
+    let skip = Set(Self.bundledFonts + ["Symbols Nerd Font Mono", "Apple Color Emoji"])
+    var families = Set<String>()
+    for name in NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? [] {
+      guard let family = NSFont(name: name, size: 12)?.familyName,
+            !family.hasPrefix("."), !skip.contains(family) else { continue }
+      families.insert(family)
+    }
+    return families.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+  }
+
+  /// Makes the bundled fonts available to AppKit too, so the menu can preview them.
+  static func registerBundledFonts() {
+    let dir = Bundle.main.resourceURL!.appendingPathComponent("Fonts")
+    let urls = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+      .filter { ["ttf", "otf", "woff2"].contains($0.pathExtension) }
+    CTFontManagerRegisterFontURLs(urls as CFArray, .process, true, nil)
   }
 
   /// Keep a Blink-readable copy of ~/.ssh/config in Blink's iCloud Drive.

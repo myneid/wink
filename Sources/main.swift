@@ -5,9 +5,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   private let plugins = PluginsMenuController()
   private let bellsMenu = BellsMenuController()
   private let themesMenu = NSMenu(title: "Theme")
+  private let fontsMenu = NSMenu(title: "Font")
 
   func applicationDidFinishLaunching(_ note: Notification) {
     BlinkConfig.shared.reload()
+    Settings.registerBundledFonts()
     DatabaseWorkbench.sshHosts = {
       HostCatalog.load().hosts.filter { !$0.hidden }.map {
         DatabaseSSHHost(alias: $0.host.sshAlias, hostName: $0.host.hostName, user: $0.host.user, port: $0.host.port)
@@ -97,6 +99,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     broadcast("wink.applyTheme", Settings.shared.themeSource)
   }
 
+  @objc func selectFont(_ sender: NSMenuItem) {
+    if let name = sender.representedObject as? String {
+      Settings.shared.fontName = name
+    } else {
+      Settings.shared.resetFontName()
+    }
+    broadcast("wink.setFontFamily", Settings.shared.fontFamily)
+  }
+
   @objc func clearTerminal(_ sender: Any?) { keyTerminal?.call("wink.clear") }
 
   @objc func fitWindowToTmux(_ sender: Any?) { keyTerminal?.fitWindowToTmux() }
@@ -108,6 +119,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       let item = themesMenu.addItem(withTitle: name, action: #selector(selectTheme(_:)), keyEquivalent: "")
       item.state = name == current ? .on : .off
     }
+  }
+
+  private func rebuildFontsMenu() {
+    fontsMenu.removeAllItems()
+    let current = UserDefaults.standard.string(forKey: "fontFamily") == nil ? Settings.shared.fontName : nil
+    let blink = BlinkConfig.shared.appearance.fontName.flatMap { $0.isEmpty ? nil : $0 }
+    let reset = fontsMenu.addItem(withTitle: blink.map { "Blink's Font (\($0))" } ?? "System Monospace",
+                                  action: #selector(selectFont(_:)), keyEquivalent: "")
+    reset.state = UserDefaults.standard.string(forKey: "fontName") == nil
+      && UserDefaults.standard.string(forKey: "fontFamily") == nil ? .on : .off
+
+    func add(_ name: String) {
+      let item = fontsMenu.addItem(withTitle: name, action: #selector(selectFont(_:)), keyEquivalent: "")
+      item.representedObject = name
+      item.state = name == current && reset.state == .off ? .on : .off
+      if let font = NSFont(name: name, size: NSFont.systemFontSize) ?? NSFontManager.shared.font(
+           withFamily: name, traits: [], weight: 5, size: NSFont.systemFontSize) {
+        item.attributedTitle = NSAttributedString(string: name, attributes: [.font: font])
+      }
+    }
+    func header(_ title: String) {
+      fontsMenu.addItem(.separator())
+      let h = fontsMenu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+      h.isEnabled = false
+    }
+    header("Blink Fonts")
+    Settings.bundledFonts.forEach(add)
+    let installed = Settings.shared.installedMonospaceFonts
+    if !installed.isEmpty {
+      header("Installed")
+      installed.forEach(add)
+    }
+  }
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    if menu === themesMenu { rebuildThemesMenu() }
+    if menu === fontsMenu { rebuildFontsMenu() }
   }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -170,12 +218,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
     themeItem.submenu = themesMenu
     themesMenu.delegate = self
+    let fontItem = NSMenuItem(title: "Font", action: nil, keyEquivalent: "")
+    fontItem.submenu = fontsMenu
+    fontsMenu.delegate = self
     _ = submenu("View", [
       item("Bigger", #selector(biggerFont(_:)), "+"),
       item("Bigger", #selector(biggerFont(_:)), "="),
       item("Smaller", #selector(smallerFont(_:)), "-"),
       item("Default Size", #selector(resetFont(_:)), "0"),
       .separator(),
+      fontItem,
       themeItem,
       item("Use Option as Meta", #selector(toggleOptionIsMeta(_:))),
       .separator(),
