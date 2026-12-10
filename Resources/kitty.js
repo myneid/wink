@@ -299,6 +299,13 @@ class WinkGraphics {
     for (const image of this.images.values()) yield* image.placements.values();
   }
 
+  /** Number of placements that sit on rows (not placeholders). */
+  placementCount() {
+    let n = 0;
+    for (const p of this.allPlacements()) if (!p.virtual) n++;
+    return n;
+  }
+
   findImage(keys) {
     if (keys.i) return this.images.get(keys.i) || null;
     if (keys.I) return this.newestWithNumber(keys.I);
@@ -402,6 +409,29 @@ class WinkGraphics {
     this.scheduleRender();
   }
 
+  /**
+   * Erases ([screen row, from col, to col)) on the current screen. A placement
+   * whose cells are all erased on one of its rows is gone: the text it sat on
+   * was cleared, as when tmux repaints another window over it line by line
+   * (ESC[K per row) without clearing the screen. Placeholder images are text
+   * already, and relative ones go with their parent.
+   */
+  erased(spans) {
+    const t = this.t, width = t.screenSize.width;
+    let dropped = false;
+    for (const p of [...this.allPlacements()]) {
+      if (p.virtual || p.parent || p.screen !== t.screen_) continue;
+      const c = this.screenCells(p);
+      if (!c) continue;
+      const end = Math.min(c.col + c.cols, width);
+      if (spans.some(([row, from, to]) => row >= c.row && row < c.row + c.rows && from <= c.col && to >= end)) {
+        this.dropPlacement(p);
+        dropped = true;
+      }
+    }
+    if (dropped) this.scheduleRender();
+  }
+
   metrics() {
     const size = this.t.scrollPort_.characterSize;
     return {cw: size.width, ch: size.height, dpr: window.devicePixelRatio || 1};
@@ -468,6 +498,28 @@ class WinkGraphics {
       clearHome.apply(this, arguments);
       self.clearScreen(screen || this.screen_);
     };
+    // EL and ED (eraseAbove/eraseBelow erase the cursor row through
+    // eraseToLeft/eraseToRight, so they only report the other rows).
+    const erase = (name, spans) => {
+      const original = t[name];
+      t[name] = function() {
+        const pos = this.screen_.cursorPosition, width = this.screenSize.width;
+        const cleared = self.placementCount() ? spans(pos, width, arguments) : null;
+        original.apply(this, arguments);
+        if (cleared && cleared.length) self.erased(cleared);
+      };
+    };
+    const fullRows = (from, to, width) => {
+      const out = [];
+      for (let row = from; row < to; row++) out.push([row, 0, width]);
+      return out;
+    };
+    erase('eraseToRight', (pos, width, [count]) => pos.overflow ? null :
+        [[pos.row, pos.column, pos.column + (count ? Math.min(count, width - pos.column) : width - pos.column)]]);
+    erase('eraseToLeft', (pos) => [[pos.row, 0, pos.column + 1]]);
+    erase('eraseLine', (pos, width) => [[pos.row, 0, width]]);
+    erase('eraseAbove', (pos, width) => fullRows(0, pos.row, width));
+    erase('eraseBelow', (pos, width) => fullRows(pos.row + 1, t.screenSize.height, width));
     const setAlternateMode = t.setAlternateMode;
     t.setAlternateMode = function(state) {
       // Entering the alternate screen starts with a blank screen, images too.

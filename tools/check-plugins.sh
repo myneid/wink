@@ -37,6 +37,9 @@ swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/PluginInstaller.swift
 swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/PluginInstaller.swift Sources/Plugins.swift Sources/SpotifyService.swift Sources/DatabaseURL.swift Sources/MySQLClient.swift Sources/PostgresClient.swift Sources/SQLiteClient.swift Sources/DatabaseBridge.swift Sources/DatabaseWorkbench.swift Tests/TUIWebViewChecks/main.swift -o "$CHECK_DIR/tui"
 "$CHECK_DIR/tui" "$PWD/examples/hterm-tui"
 
+swiftc Tests/KittyEraseChecks/main.swift -o "$CHECK_DIR/kitty-erase"
+"$CHECK_DIR/kitty-erase" "$PWD/Resources"
+
 # Database Workbench in a real plugin window; needs WINK_TEST_MYSQL and a checkout of the app.
 swiftc -D WINK_TESTING Sources/PluginPackage.swift Sources/PluginInstaller.swift Sources/Plugins.swift Sources/SpotifyService.swift Sources/DatabaseURL.swift Sources/MySQLClient.swift Sources/PostgresClient.swift Sources/SQLiteClient.swift Sources/DatabaseBridge.swift Sources/DatabaseWorkbench.swift Tests/DatabaseWebViewChecks/main.swift -o "$CHECK_DIR/database-webview"
 "$CHECK_DIR/database-webview" "${WINK_DATABASE_APP:-$PWD/../wink-database}"
