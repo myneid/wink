@@ -41,6 +41,12 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     def.state = bell.isDefault ? .on : .off
     add("Assign Hosts…", #selector(assignHosts(_:)), to: m, bell)
     m.addItem(.separator())
+    let enc = m.addItem(withTitle: store.encrypts(bell) ? "Rings Are Encrypted" : "Rings Are Not Encrypted",
+                        action: nil, keyEquivalent: "")
+    enc.isEnabled = false
+    if !store.encrypts(bell) {
+      enc.toolTip = "Bells from Blink refuse unencrypted rings. In Blink, choose Copy ring Setup, then Add Bell from Clipboard here."
+    }
     add("Send Test Ring", #selector(testRing(_:)), to: m, bell)
     add("Copy BLINK_BELL Line", #selector(copyLine(_:)), to: m, bell)
     m.addItem(.separator())
@@ -70,8 +76,16 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
             "In Blink, create a bell (New bell) and copy its BLINK_BELL line, then choose Add Bell from Clipboard again.")
       return
     }
-    if let existing = store.bells.first(where: { store.value(of: $0) == value }) {
-      alert("Already added", "This bell is in Wink as “\(existing.name)”.")
+    let bellID = BellStore.parseBellID(text)
+    if var existing = store.bells.first(where: { store.value(of: $0) == value }) {
+      if let bellID = bellID, existing.bellID != bellID {
+        existing.bellID = bellID
+        store.update(existing)
+        if pasteboard.string(forType: .string) == text { pasteboard.clearContents() }
+        alert("Bell ID added", "Rings to “\(existing.name)” are now end-to-end encrypted\(store.encrypts(existing) ? "" : " once the bell's value includes its encryption secret").")
+      } else {
+        alert("Already added", "This bell is in Wink as “\(existing.name)”.")
+      }
       return
     }
     let name = field("Name, e.g. build-box")
@@ -88,7 +102,8 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     a.informativeText = """
       Wink puts this bell into new tabs and answers Blink's shell integration with it. \
       Rings go to the devices this bell is bound to in Blink. \
-      Value: \(BellStore.token(of: value).prefix(9))…\(value.contains(".") ? " (with encryption secret)" : "")
+      Value: \(BellStore.token(of: value).prefix(9))…\(value.contains(".") ? " (with encryption secret)" : "")\
+      \(bellID != nil && value.contains(".") ? " Rings will be end-to-end encrypted." : " Rings won't be encrypted: copy the bell's ring Setup in Blink to include its Bell ID.")
       """
     a.accessoryView = stack
     a.addButton(withTitle: "Add")
@@ -98,7 +113,7 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
 
     let label = name.stringValue.trimmingCharacters(in: .whitespaces)
     guard store.add(name: label.isEmpty ? "Bell \(store.bells.count + 1)" : label, value: value,
-                    hosts: hostList(hosts.stringValue), isDefault: isDefault.state == .on) else {
+                    hosts: hostList(hosts.stringValue), isDefault: isDefault.state == .on, bellID: bellID) else {
       alert("Couldn't save the bell", "Wink couldn't store it in your Keychain.")
       return
     }
