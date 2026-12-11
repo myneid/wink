@@ -129,15 +129,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
       guard now - lastTerminalBell >= 2 else { break }
       lastTerminalBell = now
       NSSound.beep()
-      if !NSApp.isActive {
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert]) { granted, _ in
-          guard granted else { return }
-          let content = UNMutableNotificationContent()
-          content.title = "Wink"
-          content.body = "A terminal rang the bell."
-          center.add(UNNotificationRequest(identifier: "terminal-bell", content: content, trigger: nil))
-        }
+      ProgramStatusAlerts.shared.reportTerminalBell(tab: tabID, tabTitle: terminalTitle,
+                                                    focused: NSApp.isActive && window?.isKeyWindow == true) { [weak self] in
+        self?.tabBell()
       }
     case "programStatus":
       let status = ProgramStatus(body["summary"])
