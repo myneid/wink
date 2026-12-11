@@ -203,7 +203,9 @@ anything holding a bell's `BLINK_BELL` value can ring your phone (`ring
 which holds their keys. Wink only **uses** them, the way any sender does: it
 never registers, creates bells or talks to the relay's management API.
 
-1. In Blink, create a bell (**New bell**) and copy its `BLINK_BELL=…` line.
+1. In Blink, create a bell (**New bell**) and choose **Copy ring Setup**. It
+   copies the `BLINK_BELL=…` line plus a `BLINK_BELL_ID=…` line, which lets
+   Wink encrypt. (Older Blink builds only copy the `BLINK_BELL=…` line.)
 2. In Wink, choose **Bells ▸ Add Bell from Clipboard…**. Give it a name,
    optionally the hosts it's for, and whether it's the default.
 3. That's it:
@@ -217,6 +219,16 @@ never registers, creates bells or talks to the relay's management API.
      shell's nonce, work through tmux, and are limited to 5 per minute per tab.
      With no matching bell, Wink stays silent and the shell moves on.
    - **Rings** go to the devices the bell is bound to in Blink.
+
+**Encryption.** With the Bell ID and the bell's encryption secret, Wink's rings
+are end-to-end encrypted the same way `ring` does it: the relay and Apple see
+only the state, never the title, text or host. Bells made by current Blink
+builds refuse anything else. A bell's submenu says whether its rings are
+encrypted. To add the ID to a bell you added from a `BLINK_BELL=…` line alone,
+copy its ring Setup in Blink and choose **Add Bell from Clipboard…** again.
+New tabs also get `BLINK_BELL_ID`, so `ring` in a Wink tab encrypts too.
+Encrypted rings also carry the host the tab is connected to, so tapping one in
+Blink reconnects there.
 
 Each bell's submenu can make it the default, assign hosts, send a test ring,
 copy its line (cleared from the clipboard after 90 seconds) or remove it from
@@ -235,15 +247,17 @@ A plain terminal bell (`printf '\a'`, `tput bel`, a build tool's beep) in a
 tab you aren't looking at posts a notification; clicking it brings that tab
 forward. When you've been away from the Mac for 2 minutes (the same setting as
 below), the bell also rings the tab's Blink Bell, chosen the same way as for
-the bell query, so it reaches your phone. The ring says only "Terminal bell"
-and the host, at most once every 30 seconds per tab. Turn it off with
+the bell query, so it reaches your phone. The ring says "Terminal bell" and the
+host (plus the tab title when it's encrypted), at most once every 30 seconds
+per tab. Turn it off with
 **Bells ▸ Ring When a Terminal Rings Its Bell**.
 
 tmux passes on a bell from any of its windows to the attached client by
 default (`bell-action any`, `monitor-bell on`), so a job in a background tmux
 window rings too. This needs Wink to be attached: for jobs that ring while no
 client is attached, call the sender from tmux's `alert-bell` hook on the
-server instead.
+server instead: `ring tmux-bell` from blinksh/bell (see its
+`docs/tmux-bells.md`).
 
 ### Program status (OSC 7501)
 
@@ -260,8 +274,8 @@ failed. Wink:
 - when you've been away from the Mac for 2 minutes (no keyboard or mouse),
   also rings that tab's bell, chosen the same way as for the bell query, so it
   reaches your phone. The ring says which program and what it needs (for
-  example "claude needs permission"), and the host. It never includes the
-  program's own message, because Wink's rings aren't encrypted. Turn it off
+  example "claude needs permission"), and the host. Only encrypted rings
+  also include the program's own message. Turn it off
   with **Bells ▸ Ring When a Program Needs You**. To change how long counts as
   away:
 

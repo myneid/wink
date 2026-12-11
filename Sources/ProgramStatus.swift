@@ -159,11 +159,13 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
        let (bell, remote) = bell() {
       lastRing[tab] = now
       let place = remote ?? Host.current().localizedName ?? "this Mac"
-      // Never the tab title: rings are plain text and titles can carry paths or commands.
+      // The tab title only when encrypted: titles can carry paths or commands.
+      var extra: [String: Any] = ["body": "\(tabTitle)\nOn \(place), via Wink"]
+      if let remote = remote { extra["meta"] = ["host": remote] }
       BellStore.shared.send(bell, message: [
         "title": "Terminal bell", "body": "On \(place), via Wink",
         "state": "attention", "ring": true, "meta": ["source": "bel"],
-      ]) { status, _ in
+      ], private: extra) { status, _ in
         if status != 202 { NSLog("wink: terminal bell ring answered \(status)") }
       }
     }
@@ -217,10 +219,15 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
     var meta: [String: Any] = ["source": "osc7501", "status": status.state.rawValue]
     if let app = status.app { meta["app"] = app }
     if let kind = status.kind { meta["kind"] = kind }
+    // Encrypted rings may also carry the program's own text and the host
+    // Blink should reconnect to; plain rings never do.
+    var extra: [String: Any] = [:]
+    if let text = status.message ?? status.title, !text.isEmpty { extra["body"] = "\(text)\nOn \(place), via Wink" }
+    if let host = host { extra["meta"] = ["host": host] }
     BellStore.shared.send(bell, message: [
       "title": status.headline, "body": "On \(place), via Wink",
       "state": status.bellState, "ring": true, "meta": meta,
-    ]) { status, _ in
+    ], private: extra) { status, _ in
       if status != 202 { NSLog("wink: program status ring answered \(status)") }
     }
   }

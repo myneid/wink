@@ -310,6 +310,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     let bells = BellStore.shared
     if let bell = bells.bell(forHost: host), let value = bells.value(of: bell) {
       env["BLINK_BELL"] = value
+      if let id = bell.bellID { env["BLINK_BELL_ID"] = id }  // lets `ring` encrypt
       if bells.isCustomRelay { env["BLINK_BELL_RELAY"] = bells.relayURL }
     }
     env["SHELL"] = shell
