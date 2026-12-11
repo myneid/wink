@@ -98,8 +98,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
                               withCompletionHandler completionHandler: @escaping () -> Void) {
     let id = response.notification.request.identifier
     DispatchQueue.main.async {
-      if id.hasPrefix("program-status-") {
-        let tab = String(id.dropFirst("program-status-".count))
+      if let prefix = ["program-status-", "terminal-bell-"].first(where: { id.hasPrefix($0) }) {
+        let tab = String(id.dropFirst(prefix.count))
         if let controller = TerminalWindowController.all.first(where: { $0.tabID == tab }) {
           NSApp.activate(ignoringOtherApps: true)
           controller.window?.makeKeyAndOrderFront(nil)
@@ -113,6 +113,12 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   var ringsEnabled: Bool {
     get { UserDefaults.standard.object(forKey: "ProgramStatusRings") as? Bool ?? true }
     set { UserDefaults.standard.set(newValue, forKey: "ProgramStatusRings") }
+  }
+
+  /// Bells ▸ Ring When a Terminal Rings Its Bell. On unless turned off.
+  var terminalBellRingsEnabled: Bool {
+    get { UserDefaults.standard.object(forKey: "TerminalBellRings") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "TerminalBellRings") }
   }
 
   /// How long without keyboard or mouse input counts as away from the Mac.
@@ -141,14 +147,52 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  /// Drops the tab's notification once you're looking at it.
+  /// A plain terminal bell (BEL) in a tab: tmux passes on bells from its
+  /// other windows, so this covers a long job in a background tmux window
+  /// too. Notifies on the Mac when you aren't looking at the tab and, when
+  /// you've been away, rings the tab's Blink Bell so it reaches your phone.
+  /// The caller limits bells to one per 2 seconds per tab.
+  func reportTerminalBell(tab: String, tabTitle: String, focused: Bool, bell: () -> (Bell, String?)?) {
+    if !focused { notifyTerminalBell(tab: tab, tabTitle: tabTitle) }
+    let now = ProcessInfo.processInfo.systemUptime
+    if terminalBellRingsEnabled, idleSeconds() >= awaySeconds, now - (lastRing[tab] ?? -.infinity) >= 30,
+       let (bell, remote) = bell() {
+      lastRing[tab] = now
+      let place = remote ?? Host.current().localizedName ?? "this Mac"
+      // Never the tab title: rings are plain text and titles can carry paths or commands.
+      BellStore.shared.send(bell, message: [
+        "title": "Terminal bell", "body": "On \(place), via Wink",
+        "state": "attention", "ring": true, "meta": ["source": "bel"],
+      ]) { status, _ in
+        if status != 202 { NSLog("wink: terminal bell ring answered \(status)") }
+      }
+    }
+  }
+
+  /// Drops the tab's notifications once you're looking at it.
   func tabFocused(_ tab: String) {
-    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier(tab)])
+    UNUserNotificationCenter.current().removeDeliveredNotifications(
+      withIdentifiers: [identifier(tab), bellIdentifier(tab)])
   }
 
   func tabClosed(_ tab: String) {
     lastNotification[tab] = nil
     lastRing[tab] = nil
+    tabFocused(tab)
+  }
+
+  private func bellIdentifier(_ tab: String) -> String { "terminal-bell-" + tab }
+
+  private func notifyTerminalBell(tab: String, tabTitle: String) {
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+      guard granted else { return }
+      let content = UNMutableNotificationContent()
+      content.title = "Terminal bell"
+      content.body = tabTitle
+      content.threadIdentifier = self.bellIdentifier(tab)
+      center.add(UNNotificationRequest(identifier: self.bellIdentifier(tab), content: content, trigger: nil))
+    }
   }
 
   private func identifier(_ tab: String) -> String { "program-status-" + tab }

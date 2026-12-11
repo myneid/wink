@@ -229,6 +229,22 @@ defaults write sh.wink.Wink BellRelay https://staging.example
 
 Tabs then also get `BLINK_BELL_RELAY`, so `ring` uses the same relay.
 
+### Terminal bells
+
+A plain terminal bell (`printf '\a'`, `tput bel`, a build tool's beep) in a
+tab you aren't looking at posts a notification; clicking it brings that tab
+forward. When you've been away from the Mac for 2 minutes (the same setting as
+below), the bell also rings the tab's Blink Bell, chosen the same way as for
+the bell query, so it reaches your phone. The ring says only "Terminal bell"
+and the host, at most once every 30 seconds per tab. Turn it off with
+**Bells ▸ Ring When a Terminal Rings Its Bell**.
+
+tmux passes on a bell from any of its windows to the attached client by
+default (`bell-action any`, `monitor-bell on`), so a job in a background tmux
+window rings too. This needs Wink to be attached: for jobs that ring while no
+client is attached, call the sender from tmux's `alert-bell` hook on the
+server instead.
+
 ### Program status (OSC 7501)
 
 Programs that speak the [Program Status

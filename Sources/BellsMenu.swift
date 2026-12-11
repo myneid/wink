@@ -29,6 +29,9 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     let rings = add("Ring When a Program Needs You", #selector(toggleProgramStatusRings(_:)), to: menu)
     rings.state = ProgramStatusAlerts.shared.ringsEnabled ? .on : .off
     rings.toolTip = "When a program in a tab reports it's blocked, done or failed (OSC 7501) and you've been away from the Mac, ring that tab's bell."
+    let bellRings = add("Ring When a Terminal Rings Its Bell", #selector(toggleTerminalBellRings(_:)), to: menu)
+    bellRings.state = ProgramStatusAlerts.shared.terminalBellRingsEnabled ? .on : .off
+    bellRings.toolTip = "When a program in a tab rings the terminal bell (BEL), including from tmux, and you've been away from the Mac, ring that tab's bell."
     add("About Bells", #selector(openHelp(_:)), to: menu)
   }
 
@@ -131,6 +134,10 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
 
   @objc private func toggleProgramStatusRings(_ sender: Any?) {
     ProgramStatusAlerts.shared.ringsEnabled.toggle()
+  }
+
+  @objc private func toggleTerminalBellRings(_ sender: Any?) {
+    ProgramStatusAlerts.shared.terminalBellRingsEnabled.toggle()
   }
 
   @objc private func testRing(_ sender: Any?) {
