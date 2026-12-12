@@ -7,7 +7,7 @@ import UserNotifications
 //   - puts it on the tab title as a badge,
 //   - notifies when a program in a tab you aren't looking at needs you,
 //     finishes or fails,
-//   - and, when you've been away from the Mac for a while, rings the tab's
+//   - and, when the mobile notification policy allows it, rings the tab's
 //     Blink Bell so it reaches your phone.
 // A ring carries only the program name, what it needs and the host: never
 // the program's own title or message, because Wink's rings are plain text.
@@ -144,7 +144,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
       lastNotification[tab] = now
       notify(status, tab: tab, tabTitle: tabTitle)
     }
-    if ringsEnabled, idleSeconds() >= awaySeconds, now - (lastRing[tab] ?? -.infinity) >= 30,
+    if ringsEnabled, MobileRingPolicy.current.allows(
+         idle: idleSeconds(), threshold: awaySeconds, elapsed: now - (lastRing[tab] ?? -.infinity)),
        let (bell, remote) = bell() {
       lastRing[tab] = now
       ring(status, bell: bell, host: remote)
@@ -155,7 +156,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   func reportTerminalBell(tab: String, tabTitle: String, preview: ProgramStatus? = nil, bell: () -> (Bell, String?)?) {
     notifyTerminalBell(tab: tab, tabTitle: tabTitle, preview: preview)
     let now = ProcessInfo.processInfo.systemUptime
-    if terminalBellRingsEnabled, idleSeconds() >= awaySeconds, now - (lastRing[tab] ?? -.infinity) >= 30,
+    if terminalBellRingsEnabled, MobileRingPolicy.current.allows(
+         idle: idleSeconds(), threshold: awaySeconds, elapsed: now - (lastRing[tab] ?? -.infinity)),
        let (bell, remote) = bell() {
       lastRing[tab] = now
       let place = remote ?? Host.current().localizedName ?? "this Mac"
