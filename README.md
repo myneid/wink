@@ -243,9 +243,9 @@ Tabs then also get `BLINK_BELL_RELAY`, so `ring` uses the same relay.
 
 ### Terminal bells
 
-A plain terminal bell (`printf '\a'`, `tput bel`, a build tool's beep) in a
-tab you aren't looking at posts a notification; clicking it brings that tab
-forward. When you've been away from the Mac for 2 minutes (the same setting as
+Every plain terminal bell (`printf '\a'`, `tput bel`, a build tool's beep) posts a
+macOS notification, even in the focused tab. Consecutive bells generate separate
+requests. Click a notification to bring its tab forward. When you've been away from the Mac for 2 minutes (the same setting as
 below), the bell also rings the tab's Blink Bell, chosen the same way as for
 the bell query, so it reaches your phone. The ring says "Terminal bell" and the
 host (plus the tab title when it's encrypted), at most once every 30 seconds
