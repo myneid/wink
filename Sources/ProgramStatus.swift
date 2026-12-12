@@ -15,6 +15,7 @@ import UserNotifications
 struct ProgramStatus: Equatable {
   enum State: String { case idle, working, done, blocked, error }
 
+  let route: String?
   let state: State
   let kind: String?     // blocked only: permission, question or auth
   let app: String?      // [A-Za-z0-9_.+-]{1,32}, checked in wink.js
@@ -26,6 +27,7 @@ struct ProgramStatus: Equatable {
     guard let d = any as? [String: Any], let s = d["state"] as? String, let state = State(rawValue: s) else {
       return nil
     }
+    route = d["id"] as? String
     self.state = state
     kind = d["kind"] as? String
     app = d["app"] as? String
@@ -97,12 +99,14 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
     let id = response.notification.request.content.threadIdentifier
+    let route = response.notification.request.content.userInfo["chatPane"] as? String
     DispatchQueue.main.async {
       if let prefix = ["program-status-", "terminal-bell-"].first(where: { id.hasPrefix($0) }) {
         let tab = String(id.dropFirst(prefix.count))
         if let controller = TerminalWindowController.all.first(where: { $0.tabID == tab }) {
           NSApp.activate(ignoringOtherApps: true)
           controller.window?.makeKeyAndOrderFront(nil)
+          if let route { controller.revealChatPane(route) }
         }
       }
       completionHandler()
@@ -148,8 +152,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Every BEL gets its own local notification. Only phone rings are throttled.
-  func reportTerminalBell(tab: String, tabTitle: String, bell: () -> (Bell, String?)?) {
-    notifyTerminalBell(tab: tab, tabTitle: tabTitle)
+  func reportTerminalBell(tab: String, tabTitle: String, preview: ProgramStatus? = nil, bell: () -> (Bell, String?)?) {
+    notifyTerminalBell(tab: tab, tabTitle: tabTitle, preview: preview)
     let now = ProcessInfo.processInfo.systemUptime
     if terminalBellRingsEnabled, idleSeconds() >= awaySeconds, now - (lastRing[tab] ?? -.infinity) >= 30,
        let (bell, remote) = bell() {
@@ -189,13 +193,20 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
 
   private func bellIdentifier(_ tab: String) -> String { "terminal-bell-" + tab }
 
-  private func notifyTerminalBell(tab: String, tabTitle: String) {
+  private func notifyTerminalBell(tab: String, tabTitle: String, preview: ProgramStatus?) {
     let center = UNUserNotificationCenter.current()
     center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
       guard granted else { return }
       let content = UNMutableNotificationContent()
-      content.title = "Terminal bell"
-      content.body = tabTitle
+      if let preview {
+        content.title = "ClawChat"
+        content.subtitle = preview.title ?? ""
+        content.body = preview.message ?? "New reply"
+        if let route = preview.route { content.userInfo = ["chatPane": route] }
+      } else {
+        content.title = "Terminal bell"
+        content.body = tabTitle
+      }
       content.threadIdentifier = self.bellIdentifier(tab)
       center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }

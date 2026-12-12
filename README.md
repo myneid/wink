@@ -259,6 +259,16 @@ client is attached, call the sender from tmux's `alert-bell` hook on the
 server instead: `ring tmux-bell` from blinksh/bell (see its
 `docs/tmux-bells.md`).
 
+### ClawChat reply previews
+
+Wink treats ClawChat OSC 7501 replies as individual local alerts, even when
+focused. Clicking one brings the tab forward. If the foreground process is a
+local tmux client on the default server and the pane is still in that session,
+Wink selects its window and pane. This changes the view for other clients
+sharing that session. Remote shells and custom sockets only get tab focus.
+No reply text is forwarded to Blink Bell. Use ClawChat’s --private-alerts to
+avoid displaying previews. Hidden panes require tmux passthrough set to all.
+
 ### Program status (OSC 7501)
 
 Programs that speak the [Program Status

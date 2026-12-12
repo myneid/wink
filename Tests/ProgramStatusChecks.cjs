@@ -67,3 +67,14 @@ ctx.hterm.VT.OSC['7501'].call(vt, {args: ['state=done']});
 ctx.hterm.Terminal.prototype.reset.call(term);
 assert.deepStrictEqual(posts, [['blocked', true], [null, false], ['done', true], [null, false]]);
 console.log('OSC 7501 checks passed: ' + path.basename(file));
+
+if (!process.argv[2]) {
+  const previews = [];
+  PS.install(() => assert.fail('preview changed status records'), r => previews.push(r));
+  const packet = 'state=done:app=ClawChat:id=clawchat/42/7:title='+b64('Release')+':msg='+b64('Done ✓');
+  for (let n=0; n<2; n++) ctx.hterm.VT.OSC['7501'].call(vt, {args:[packet]});
+  assert.strictEqual(previews.length, 2);
+  assert.strictEqual(previews[0].title, 'Release');
+  assert.strictEqual(previews[1].msg, 'Done ✓');
+  assert.strictEqual(previews[1].id, 'clawchat/42/7');
+}

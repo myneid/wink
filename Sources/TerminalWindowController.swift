@@ -128,6 +128,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
       ProgramStatusAlerts.shared.reportTerminalBell(tab: tabID, tabTitle: terminalTitle) { [weak self] in
         self?.tabBell()
       }
+    case "chatPreview":
+      guard let reply = ProgramStatus(body["reply"]), reply.app == "ClawChat",
+            reply.state == .done, reply.message != nil else { break }
+      NSSound.beep()
+      ProgramStatusAlerts.shared.reportTerminalBell(tab: tabID, tabTitle: terminalTitle,
+                                                    preview: reply) { [weak self] in self?.tabBell() }
     case "programStatus":
       let status = ProgramStatus(body["summary"])
       programStatus = status
@@ -426,6 +432,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
           self.call("wink.write", Data(msg.utf8).base64EncodedString())
         }
       }
+    }
+  }
+
+  func revealChatPane(_ route: String) {
+    guard masterFD >= 0, !exited else { return }
+    let foreground = tcgetpgrp(masterFD)
+    guard foreground > 0 else { return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      ChatPane.reveal(route, foreground: foreground)
     }
   }
 
