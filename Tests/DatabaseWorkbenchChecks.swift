@@ -310,6 +310,11 @@ import Foundation
     // Transactions span calls (one shell per session).
     _ = try c.query("BEGIN"); _ = try c.query("DELETE FROM items"); _ = try c.query("ROLLBACK")
     check(try c.query("SELECT count(*) FROM items").rows.first?.first as? String == "3")
+    // An error message with an odd number of apostrophes still ends the statement.
+    _ = try c.query("CREATE TRIGGER keep BEFORE DELETE ON items WHEN old.id = 1 BEGIN SELECT RAISE(ABORT, 'can''t delete item 1'); END")
+    fails({ try c.query("DELETE FROM items WHERE id = 1") }, "can't delete item 1")
+    check(try c.query("SELECT count(*) FROM items").rows.first?.first as? String == "3", "still usable after that error")
+    _ = try c.query("DROP TRIGGER keep")
 
     // Errors, placeholders, and what the shell may not do.
     fails({ try c.query("SELEC 1") }, "syntax error")
