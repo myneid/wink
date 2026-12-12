@@ -245,8 +245,13 @@ Tabs then also get `BLINK_BELL_RELAY`, so `ring` uses the same relay.
 
 Every plain terminal bell (`printf '\a'`, `tput bel`, a build tool's beep) posts a
 macOS notification, even in the focused tab. Consecutive bells generate separate
-requests. Click a notification to bring its tab forward. When you've been away from the Mac for 2 minutes (the same setting as
-below), the bell also rings the tab's Blink Bell, chosen the same way as for
+requests. Click a notification to bring its tab forward. Choose **Bells ▸ Mobile Notifications** to control automatic pushes for both
+terminal bells and OSC 7501. **Always** allows pushes even while using the Mac,
+**Only When Away** (default) waits for two minutes of inactivity, and **Never**
+disables automatic pushes without silencing macOS notifications. The two
+source switches still apply, with a shared 30-second cooldown per tab.
+
+When allowed, the bell also rings the tab's Blink Bell, chosen the same way as for
 the bell query, so it reaches your phone. The ring says "Terminal bell" and the
 host (plus the tab title when it's encrypted), at most once every 30 seconds
 per tab. Turn it off with
@@ -281,7 +286,7 @@ failed. Wink:
   `✓` done, `✗` failed;
 - notifies you when a program in a tab you aren't looking at becomes blocked,
   finishes or fails;
-- when you've been away from the Mac for 2 minutes (no keyboard or mouse),
+- when mobile notifications are allowed,
   also rings that tab's bell, chosen the same way as for the bell query, so it
   reaches your phone. The ring says which program and what it needs (for
   example "claude needs permission"), and the host. Only encrypted rings

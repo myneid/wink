@@ -26,12 +26,20 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     }
     menu.addItem(.separator())
     add("Add Bell from Clipboard…", #selector(addFromClipboard(_:)), to: menu)
+    let mobile = NSMenu(title: "Mobile Notifications")
+    let parent = menu.addItem(withTitle: mobile.title, action: nil, keyEquivalent: "")
+    parent.submenu = mobile
+    for policy in MobileRingPolicy.allCases {
+      let item = add(policy.title, #selector(selectMobilePolicy(_:)), to: mobile)
+      item.representedObject = policy.rawValue
+      item.state = policy == MobileRingPolicy.current ? .on : .off
+    }
     let rings = add("Ring When a Program Needs You", #selector(toggleProgramStatusRings(_:)), to: menu)
     rings.state = ProgramStatusAlerts.shared.ringsEnabled ? .on : .off
-    rings.toolTip = "When a program in a tab reports it's blocked, done or failed (OSC 7501) and you've been away from the Mac, ring that tab's bell."
+    rings.toolTip = "When a program in a tab reports it's blocked, done or failed (OSC 7501) and mobile notifications are allowed, ring that tab's bell."
     let bellRings = add("Ring When a Terminal Rings Its Bell", #selector(toggleTerminalBellRings(_:)), to: menu)
     bellRings.state = ProgramStatusAlerts.shared.terminalBellRingsEnabled ? .on : .off
-    bellRings.toolTip = "When a program in a tab rings the terminal bell (BEL), including from tmux, and you've been away from the Mac, ring that tab's bell."
+    bellRings.toolTip = "When a program in a tab rings the terminal bell (BEL), including from tmux, and mobile notifications are allowed, ring that tab's bell."
     add("About Bells", #selector(openHelp(_:)), to: menu)
   }
 
@@ -145,6 +153,11 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     guard a.runModal() == .alertFirstButtonReturn else { return }
     bell.hosts = hostList(hosts.stringValue)
     store.update(bell)
+  }
+
+  @objc private func selectMobilePolicy(_ sender: NSMenuItem) {
+    guard let raw = sender.representedObject as? String, let policy = MobileRingPolicy(rawValue: raw) else { return }
+    MobileRingPolicy.current = policy
   }
 
   @objc private func toggleProgramStatusRings(_ sender: Any?) {
