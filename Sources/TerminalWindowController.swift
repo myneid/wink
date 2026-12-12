@@ -8,7 +8,6 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   private let command: [String]?
   /// The Hosts-menu host this tab was opened for, if any (picks its bell).
   private let host: String?
-  private var lastTerminalBell = -Double.infinity
   private var bellReplies: [Date] = [] // for the 5-per-minute limit
   private let initialTitle: String
   /// What the terminal titled itself, before the program status badge.
@@ -125,12 +124,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
       }
     case "terminalBell":
-      let now = ProcessInfo.processInfo.systemUptime
-      guard now - lastTerminalBell >= 2 else { break }
-      lastTerminalBell = now
       NSSound.beep()
-      ProgramStatusAlerts.shared.reportTerminalBell(tab: tabID, tabTitle: terminalTitle,
-                                                    focused: NSApp.isActive && window?.isKeyWindow == true) { [weak self] in
+      ProgramStatusAlerts.shared.reportTerminalBell(tab: tabID, tabTitle: terminalTitle) { [weak self] in
         self?.tabBell()
       }
     case "programStatus":
