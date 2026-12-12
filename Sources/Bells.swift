@@ -26,6 +26,16 @@ struct Bell: Codable, Equatable {
   /// The relay's 32-hex Bell ID, needed to encrypt. Nil for bells added from
   /// a BLINK_BELL line alone.
   var bellID: String? = nil
+  var chatPreviews: Bool? = nil
+
+  // Pass only as private fields: BellStore.send drops these for plaintext rings.
+  func privateRingFields(title: String?, message: String?, tab: String, place: String) -> [String: Any] {
+    guard chatPreviews == true, bellID != nil, let message, !message.isEmpty else {
+      return ["body": "\(tab)\nOn \(place), via Wink"]
+    }
+    let heading = title.flatMap { $0.isEmpty ? nil : "ClawChat — " + $0 } ?? "ClawChat"
+    return ["title": heading, "body": message]
+  }
 }
 
 final class BellStore {
