@@ -259,7 +259,7 @@ const ProgramStatus = (() => {
 
   // Installs the handlers. post(summary, notify) gets the terminal's most
   // urgent record (null once there are none) after every change.
-  function install(post) {
+  function install(post, preview) {
     const records = (terminal) => terminal.programStatus_ ||
         (terminal.programStatus_ = new Records());
 
@@ -274,6 +274,13 @@ const ProgramStatus = (() => {
       }
       const r = parse(s);
       if (!r) return;
+      // One-shot replies must not replace another app's status or collapse
+      // consecutive done reports into one notification.
+      if (preview && r.app === 'ClawChat' && r.state === 'done' && r.msg &&
+          /^clawchat(?:\/[0-9]{1,10}\/[0-9]{1,10})?$/.test(r.id)) {
+        preview(r);
+        return;
+      }
       const recs = records(terminal);
       const hadAny = recs.size > 0;
       const notify = recs.apply(r);
@@ -308,7 +315,8 @@ const ProgramStatus = (() => {
 
 // Wink shows the most urgent record on the tab and notifies (or rings the
 // tab's bell) from the native side.
-ProgramStatus.install((summary, notify) => _post('programStatus', {summary, notify}));
+ProgramStatus.install((summary, notify) => _post('programStatus', {summary, notify}),
+  reply => _post('chatPreview', {reply}));
 
 // Native draws its own resize feedback (none), so hide hterm's overlay.
 hterm.Terminal.prototype.overlaySize = function() {};
