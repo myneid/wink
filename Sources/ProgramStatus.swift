@@ -161,8 +161,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
        let (bell, remote) = bell() {
       lastRing[tab] = now
       let place = remote ?? Host.current().localizedName ?? "this Mac"
-      // The tab title only when encrypted: titles can carry paths or commands.
-      var extra: [String: Any] = ["body": "\(tabTitle)\nOn \(place), via Wink"]
+      var extra = bell.privateRingFields(title: preview?.title, message: preview?.message,
+                                         tab: tabTitle, place: place)
       if let remote = remote { extra["meta"] = ["host": remote] }
       BellStore.shared.send(bell, message: [
         "title": "Terminal bell", "body": "On \(place), via Wink",

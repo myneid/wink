@@ -271,7 +271,9 @@ focused. Clicking one brings the tab forward. If the foreground process is a
 local tmux client on the default server and the pane is still in that session,
 Wink selects its window and pane. This changes the view for other clients
 sharing that session. Remote shells and custom sockets only get tab focus.
-No reply text is forwarded to Blink Bell. Use ClawChat’s --private-alerts to
+Reply text stays local by default. For an encrypted bell, enable **Bells ▸
+[bell name] ▸ Include ClawChat Previews** to send the conversation title and
+reply excerpt to all paired receivers. These may appear on lock screens. Use ClawChat’s --private-alerts to
 avoid displaying previews. Hidden panes require tmux passthrough set to all.
 
 ### Program status (OSC 7501)

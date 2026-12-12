@@ -55,6 +55,11 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     if !store.encrypts(bell) {
       enc.toolTip = "Bells from Blink refuse unencrypted rings. In Blink, choose Copy ring Setup, then Add Bell from Clipboard here."
     }
+    if store.encrypts(bell) {
+      let previews = add("Include ClawChat Previews", #selector(toggleChatPreviews(_:)), to: m, bell)
+      previews.state = bell.chatPreviews == true ? .on : .off
+      previews.toolTip = "Show reply text on all devices receiving this encrypted bell, including lock screens."
+    }
     add("Send Test Ring", #selector(testRing(_:)), to: m, bell)
     add("Copy BLINK_BELL Line", #selector(copyLine(_:)), to: m, bell)
     m.addItem(.separator())
@@ -166,6 +171,12 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
 
   @objc private func toggleTerminalBellRings(_ sender: Any?) {
     ProgramStatusAlerts.shared.terminalBellRingsEnabled.toggle()
+  }
+
+  @objc private func toggleChatPreviews(_ sender: Any?) {
+    guard var bell = bell(sender), store.encrypts(bell) else { return }
+    bell.chatPreviews = bell.chatPreviews != true
+    store.update(bell)
   }
 
   @objc private func testRing(_ sender: Any?) {
