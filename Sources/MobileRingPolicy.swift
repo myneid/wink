@@ -25,3 +25,25 @@ enum MobileRingPolicy: String, CaseIterable {
     }
   }
 }
+
+/// Both event types used to share TerminalBellRings. Keep that preference
+/// as a read-only fallback so upgrading never re-enables a muted source.
+enum TerminalRingSource {
+  case terminal, clawChat
+
+  private var key: String {
+    switch self {
+    case .terminal: return "GenericTerminalBellRings"
+    case .clawChat: return "ClawChatRings"
+    }
+  }
+
+  func enabled(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: key) as? Bool ??
+      defaults.object(forKey: "TerminalBellRings") as? Bool ?? true
+  }
+
+  func toggle(in defaults: UserDefaults = .standard) {
+    defaults.set(!enabled(in: defaults), forKey: key)
+  }
+}

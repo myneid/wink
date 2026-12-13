@@ -245,10 +245,10 @@ Tabs then also get `BLINK_BELL_RELAY`, so `ring` uses the same relay.
 
 Every plain terminal bell (`printf '\a'`, `tput bel`, a build tool's beep) posts a
 macOS notification, even in the focused tab. Consecutive bells generate separate
-requests. Click a notification to bring its tab forward. Choose **Bells ▸ Mobile Notifications** to control automatic pushes for both
-terminal bells and OSC 7501. **Always** allows pushes even while using the Mac,
+requests. Click a notification to bring its tab forward. Choose **Bells ▸ Mobile Notifications** to control automatic pushes for
+terminal bells, ClawChat replies and other OSC 7501 events. **Always** allows pushes even while using the Mac,
 **Only When Away** (default) waits for two minutes of inactivity, and **Never**
-disables automatic pushes without silencing macOS notifications. The two
+disables automatic pushes without silencing macOS notifications. The three
 source switches still apply, with a shared 30-second cooldown per tab.
 
 When allowed, the bell also rings the tab's Blink Bell, chosen the same way as for
@@ -271,6 +271,9 @@ focused. Clicking one brings the tab forward. If the foreground process is a
 local tmux client on the default server and the pane is still in that session,
 Wink selects its window and pane. This changes the view for other clients
 sharing that session. Remote shells and custom sockets only get tab focus.
+**Bells ▸ Ring for ClawChat Replies** controls forwarding independently of plain
+terminal bells. Both switches inherit your previous terminal bell setting until
+you change them. Muting either leaves local notifications alone.
 Reply text stays local by default. For an encrypted bell, enable **Bells ▸
 [bell name] ▸ Include ClawChat Previews** to send the conversation title and
 reply excerpt to all paired receivers. These may appear on lock screens. Use ClawChat’s --private-alerts to

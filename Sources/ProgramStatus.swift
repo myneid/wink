@@ -119,12 +119,6 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
     set { UserDefaults.standard.set(newValue, forKey: "ProgramStatusRings") }
   }
 
-  /// Bells ▸ Ring When a Terminal Rings Its Bell. On unless turned off.
-  var terminalBellRingsEnabled: Bool {
-    get { UserDefaults.standard.object(forKey: "TerminalBellRings") as? Bool ?? true }
-    set { UserDefaults.standard.set(newValue, forKey: "TerminalBellRings") }
-  }
-
   /// How long without keyboard or mouse input counts as away from the Mac.
   /// `defaults write sh.wink.Wink ProgramStatusAwaySeconds 300` to change.
   var awaySeconds: TimeInterval {
@@ -156,7 +150,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   func reportTerminalBell(tab: String, tabTitle: String, preview: ProgramStatus? = nil, bell: () -> (Bell, String?)?) {
     notifyTerminalBell(tab: tab, tabTitle: tabTitle, preview: preview)
     let now = ProcessInfo.processInfo.systemUptime
-    if terminalBellRingsEnabled, MobileRingPolicy.current.allows(
+    let source: TerminalRingSource = preview == nil ? .terminal : .clawChat
+    if source.enabled(), MobileRingPolicy.current.allows(
          idle: idleSeconds(), threshold: awaySeconds, elapsed: now - (lastRing[tab] ?? -.infinity)),
        let (bell, remote) = bell() {
       lastRing[tab] = now

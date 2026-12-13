@@ -38,8 +38,11 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
     rings.state = ProgramStatusAlerts.shared.ringsEnabled ? .on : .off
     rings.toolTip = "When a program in a tab reports it's blocked, done or failed (OSC 7501) and mobile notifications are allowed, ring that tab's bell."
     let bellRings = add("Ring When a Terminal Rings Its Bell", #selector(toggleTerminalBellRings(_:)), to: menu)
-    bellRings.state = ProgramStatusAlerts.shared.terminalBellRingsEnabled ? .on : .off
+    bellRings.state = TerminalRingSource.terminal.enabled() ? .on : .off
     bellRings.toolTip = "When a program in a tab rings the terminal bell (BEL), including from tmux, and mobile notifications are allowed, ring that tab's bell."
+    let chat = add("Ring for ClawChat Replies", #selector(toggleClawChatRings(_:)), to: menu)
+    chat.state = TerminalRingSource.clawChat.enabled() ? .on : .off
+    chat.toolTip = "Forward ClawChat replies independently of plain terminal bells. Enable previews separately on each encrypted bell."
     add("About Bells", #selector(openHelp(_:)), to: menu)
   }
 
@@ -170,7 +173,11 @@ final class BellsMenuController: NSObject, NSMenuDelegate {
   }
 
   @objc private func toggleTerminalBellRings(_ sender: Any?) {
-    ProgramStatusAlerts.shared.terminalBellRingsEnabled.toggle()
+    TerminalRingSource.terminal.toggle()
+  }
+
+  @objc private func toggleClawChatRings(_ sender: Any?) {
+    TerminalRingSource.clawChat.toggle()
   }
 
   @objc private func toggleChatPreviews(_ sender: Any?) {
