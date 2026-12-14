@@ -482,14 +482,17 @@ final class RemoteSQLiteClient {
       guard let line = try readLine() else { throw ended(messages) }
       if pending.isEmpty && line.elementsEqual(marker.utf8) { break }
       // A value can span lines (older shells print raw line breaks in text):
-      // a record is complete when its quotes are balanced.
+      // a record of values is complete when its quotes are balanced. A
+      // message is one line, whatever it quotes ("can't delete that" from a
+      // trigger's RAISE), or the wait for its closing quote would never end.
       if !pending.isEmpty { pending.append(10) }
       pending += line
       quotes += line.reduce(0) { $0 + ($1 == 0x27 ? 1 : 0) }
-      guard quotes % 2 == 0 else { continue }
+      let kind: RecordKind = quiet ? .message : Self.recordKind(pending)
+      guard quotes % 2 == 0 || kind != .values else { continue }
       let record = pending
       pending = []; quotes = 0
-      switch quiet ? .message : Self.recordKind(record) {
+      switch kind {
       case .changes:
         if let total = Self.totalChanges(record) {
           if result.columns.isEmpty { result.affected = max(0, total - totalChanges) }
