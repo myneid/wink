@@ -5,6 +5,8 @@ import UserNotifications
 // One terminal = one window (shown as a native tab) = one PTY + one hterm.
 final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate {
   private let webView: TerminalWebView
+  private var imageMenu: TerminalImageMenu?
+  private var imageDrag: TerminalImageDrag?
   private let command: [String]?
   /// The Hosts-menu host this tab was opened for, if any (picks its bell).
   private let host: String?
@@ -70,6 +72,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     window.delegate = self
     webView.terminal = self
+    imageDrag = TerminalImageDrag(view: webView)
     config.userContentController.add(WeakScriptHandler(self), name: "wink")
     webView.navigationDelegate = self
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
@@ -100,6 +103,9 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
 
   fileprivate func handle(_ body: [String: Any]) {
     switch body["op"] as? String {
+    case "imageMenu":
+      imageMenu = TerminalImageMenu(payload: body["data"], in: webView)
+      imageMenu?.show()
     case "ready":
       let size = TermSize(body)
       if !ready {
