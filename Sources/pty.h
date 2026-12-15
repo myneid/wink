@@ -8,7 +8,7 @@
 // Returns the child pid (or -1) and stores the master side in *master_fd.
 pid_t wink_pty_spawn(const char *path, char *const argv[], char *const envp[],
                      const char *cwd, unsigned short cols, unsigned short rows,
-                     unsigned short xpixel, unsigned short ypixel, int *master_fd);
+                     unsigned short xpixel, unsigned short ypixel, int *master_fd, int graphics_fd);
 
 int wink_pty_resize(int master_fd, unsigned short cols, unsigned short rows,
                     unsigned short xpixel, unsigned short ypixel);

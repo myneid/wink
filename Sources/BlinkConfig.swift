@@ -23,6 +23,8 @@ struct BlinkHost: Codable, Equatable {
   var moshPort: Int?
   var moshPortEnd: Int?
   var moshStartup: String?
+  var moshGraphics: Bool?
+  var moshInstallGraphics: Bool?
   var moshPrediction: Int?
   var moshExperimentalIP: Int?
 
@@ -259,7 +261,14 @@ final class BlinkConfig {
 
   func moshCommand(for host: BlinkHost) -> [String] {
     try? Self.writeLaunchConfig()
-    var cmd = ["mosh", "--ssh=ssh -F \(Self.launchConfURL.path)"]
+    var cmd: [String]
+    if host.moshGraphics == true {
+      let wrapper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/wink-mosh")
+      cmd = [wrapper.path, "--config=\(Self.launchConfURL.path)"]
+      if host.moshInstallGraphics == true { cmd.append("--install-graphics") }
+    } else {
+      cmd = ["mosh", "--ssh=ssh -F \(Self.launchConfURL.path)"]
+    }
     if let server = host.moshServer { cmd.append("--server=\(server)") }
     if let port = host.moshPort {
       cmd.append("--port=\(port)" + (host.moshPortEnd.map { ":\($0)" } ?? ""))

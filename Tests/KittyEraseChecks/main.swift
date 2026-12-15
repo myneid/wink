@@ -65,11 +65,21 @@ func check() {
     const alt = placements().filter((p) => p.screen === t.alternateScreen_);
     if (alt.length) throw Error('image stayed after its rows were erased');
     if (placements().length !== 1) throw Error('erasing the alternate screen touched the primary one');
+    // The Mosh screen and SSH image stream can arrive independently.
+    await write('\\x1b[H\\x1b[38;2;18;52;86m\\u{10eeee}\\u0305\\u0305\\x1b[0m');
+    wink.moshGraphics(btoa('a=T,U=1,i=1193046,f=24,s=1,v=1,c=1,r=1;/wAA\\n'));
+    await g.moshQueue;
+    await write('');
+    g.render();
+    const ph = g.phPool.find(el => el.style.display !== 'none');
+    if (!ph) throw Error('no Mosh placeholder canvas');
+    const pixel = ph.getContext('2d').getImageData(ph.width>>1,ph.height>>1,1,1).data;
+    if (Array.from(pixel).join(',') !== '255,0,0,255') throw Error('wrong Mosh pixel: '+pixel);
     return true;
     """, arguments: ["png": png], in: nil, in: .page) { result in
     switch result {
     case .success(let ok as Bool) where ok:
-      print("PASS: cursor-placed kitty images go when their rows are erased and stay through other output")
+      print("PASS: cursor-placed kitty images go when their rows are erased and stay through other output; delayed Mosh image paints red")
       exit(0)
     default:
       print("FAIL: \(result)")
