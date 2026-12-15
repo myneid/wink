@@ -8,7 +8,13 @@ import WebKit
 
 final class Handler: NSObject, WKScriptMessageHandler {
   var ready = false
+  var sizes: [Int] = []
   func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    if let b = m.body as? [String: Any], b["op"] as? String == "imageMenu",
+       let data = b["data"] as? [String:String], let encoded = data["png"],
+       let bytes = Data(base64Encoded: encoded), let bitmap = NSBitmapImageRep(data: bytes) {
+      sizes.append(bitmap.pixelsWide)
+    }
     if let b = m.body as? [String: Any], b["op"] as? String == "ready" { ready = true }
   }
 }
@@ -56,6 +62,13 @@ func check() {
     await write(image + '\\r\\n$ \\x1b[K\\r\\noutput\\x1b[K\\r\\n\\x1b[J');
     if (placements().length !== 1) throw Error('image was dropped by output after it');
 
+    g.render();
+    if (g.imageButton.hidden) throw Error("missing gallery");
+    g.imageButton.click();
+    const tile = t.document_.querySelector("button img[alt^=Image]");
+    if (!tile) throw Error("missing thumbnail");
+    tile.click();
+    g.closeGallery();
     const c = g.screenCells(placements()[0]);
     await write(`\\x1b[${c.row + 1};${c.col + 1}H\\x1b[2X\\x1b[${c.row + 2};${c.col + 3}H\\x1b[K`);
     if (placements().length !== 1) throw Error('image was dropped by a partial erase');
@@ -75,11 +88,16 @@ func check() {
     if (!ph) throw Error('no Mosh placeholder canvas');
     const pixel = ph.getContext('2d').getImageData(ph.width>>1,ph.height>>1,1,1).data;
     if (Array.from(pixel).join(',') !== '255,0,0,255') throw Error('wrong Mosh pixel: '+pixel);
+    const rect = ph.getBoundingClientRect();
+    if (!g.dragPNG(rect.left+1, rect.top+1)?.startsWith("iVBOR")) throw Error("missing drag PNG");
+    ph.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, clientX:rect.left+1, clientY:rect.top+1}));
+    await new Promise(resolve => setTimeout(resolve, 100));
     return true;
     """, arguments: ["png": png], in: nil, in: .page) { result in
     switch result {
     case .success(let ok as Bool) where ok:
-      print("PASS: cursor-placed kitty images go when their rows are erased and stay through other output; delayed Mosh image paints red")
+      precondition(handler.sizes == [8, 1], "Wrong PNGs: \(handler.sizes)")
+      print("PASS: gallery and Mosh context PNG exports; cursor-placed kitty images go when their rows are erased and stay through other output; delayed Mosh image paints red")
       exit(0)
     default:
       print("FAIL: \(result)")

@@ -450,6 +450,122 @@ class WinkGraphics {
 
   // --- Drawing ----------------------------------------------------------
 
+  // Only retain IDs, never references to discarded bitmaps or terminal history.
+  visibleImages() {
+    const entries = new Map();
+    const clip = this.above.getBoundingClientRect();
+    for (const layer of [this.below, this.above]) {
+      const nodes = Array.from(layer.children).filter(el => el.style.display !== 'none');
+      nodes.sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex));
+      for (const el of nodes) {
+        const image = this.images.get(el.kittyID);
+        if (!image || image.seq !== el.kittySeq) continue;
+        const r = el.getBoundingClientRect();
+        if (r.right <= clip.left || r.left >= clip.right || r.bottom <= clip.top ||
+            r.top >= clip.bottom || !r.width || !r.height) continue;
+        entries.set(el, image);
+      }
+    }
+    return entries;
+  }
+
+  installImageActions(doc) {
+    const toolbar = doc.createElement('button');
+    toolbar.textContent = '▧ Images';
+    toolbar.style.cssText = 'position:fixed;right:9px;top:8px;z-index:10000;background:#252732;color:white;border:1px solid #777;border-radius:15px;padding:6px 10px;font:13px system-ui';
+    toolbar.hidden = true;
+    doc.body.appendChild(toolbar);
+    this.imageButton = toolbar;
+    const panel = doc.createElement('div');
+    panel.style.cssText = 'position:fixed;inset:46px 8px 8px;overflow:auto;z-index:10000;background:#171922f5;border-radius:12px;padding:12px;text-align:center;touch-action:pan-y';
+    const close = () => {
+      panel.remove();
+      panel.replaceChildren();
+      toolbar.textContent = '▧ Images';
+    };
+    this.closeGallery = close;
+    const encode = (image, scale = 1) => {
+      const c = doc.createElement('canvas');
+      c.width = Math.max(1, Math.round(image.width * scale));
+      c.height = Math.max(1, Math.round(image.height * scale));
+      c.getContext('2d').drawImage(image.bitmap, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/png');
+      c.width = c.height = 0;
+      return url;
+    };
+    const open = (id, seq) => {
+      const image = this.images.get(id);
+      if (!image || image.seq !== seq || !Array.from(this.visibleImages().values()).includes(image)) {
+        close();
+        return;
+      }
+      const png = encode(image).split(',')[1];
+      if (!png || png.length > 96000000) {
+        toolbar.textContent = 'Image too large';
+        return;
+      }
+      const handlers = window.webkit.messageHandlers;
+      (handlers.wink || handlers.interOp).postMessage({op: 'imageMenu', data: {png}});
+    };
+    toolbar.onclick = e => {
+      e.stopPropagation();
+      if (panel.isConnected) return close();
+      toolbar.textContent = '× Close';
+      for (const image of new Set(this.visibleImages().values())) {
+        const {id, seq, width, height} = image;
+        const tile = doc.createElement('button');
+        tile.style.cssText = 'background:#30323c;color:white;border:0;border-radius:8px;padding:10px;margin:4px;font:13px system-ui';
+        const img = doc.createElement('img');
+        img.style.cssText = 'display:block;object-fit:contain;width:124px;height:112px;margin-bottom:6px';
+        img.src = encode(image, Math.min(1, 248 / Math.max(width, height)));
+        img.alt = 'Image ' + id;
+        // WebKit's native image drag uses the source URL, not the CSS dimensions.
+        img.onmousedown = () => {
+          const current = this.images.get(id);
+          if (current && current.seq === seq) img.src = encode(current);
+        };
+        tile.append(img, width + ' × ' + height);
+        tile.onclick = () => open(id, seq);
+        panel.appendChild(tile);
+      }
+      doc.body.appendChild(panel);
+    };
+    const hit = (x, y) => {
+      if (panel.isConnected || toolbar.contains(doc.elementFromPoint(x, y))) return null;
+      let found = null;
+      for (const [el, image] of this.visibleImages()) {
+        const r = el.getBoundingClientRect();
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) found = image;
+      }
+      return found;
+    };
+    this.dragPNG = (x, y) => {
+      const image = hit(x, y);
+      return image ? encode(image).split(',')[1] : null;
+    };
+    doc.addEventListener('contextmenu', e => {
+      const image = hit(e.clientX, e.clientY);
+      if (!image) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      open(image.id, image.seq);
+    }, true);
+    let timer;
+    const cancel = () => clearTimeout(timer);
+    doc.addEventListener('touchstart', e => {
+      cancel();
+      if (e.touches.length !== 1) return;
+      const {clientX: x, clientY: y} = e.touches[0];
+      const image = hit(x, y);
+      if (!image) return;
+      timer = setTimeout(() => {
+        if (hit(x, y) === image) open(image.id, image.seq);
+      }, 500);
+    }, true);
+    for (const name of ['touchmove', 'touchend', 'touchcancel', 'contextmenu'])
+      doc.addEventListener(name, cancel, true);
+  }
+
   installLayers() {
     const doc = this.t.document_;
     const screen = this.t.scrollPort_.screen_;
@@ -470,6 +586,7 @@ class WinkGraphics {
     this.above = layer(3);
     doc.body.insertBefore(this.below, doc.body.firstChild);
     doc.body.appendChild(this.above);
+    this.installImageActions(doc);
     screen.style.position = 'relative';
     screen.style.zIndex = '1';
     if (this.t.cursorNode_) this.t.cursorNode_.style.zIndex = '2';
@@ -600,6 +717,8 @@ class WinkGraphics {
         p.el.style.position = 'absolute';
       }
       const layer = p.z < 0 ? this.below : this.above;
+      p.el.kittyID = p.image.id;
+      p.el.kittySeq = p.image.seq;
       if (p.el.parentNode !== layer) layer.appendChild(p.el);
       const key = `${p.dw}x${p.dh}@${dpr}`;
       if (p.drawn !== key) {
@@ -611,6 +730,12 @@ class WinkGraphics {
         display: '', left: `${pos.x + p.offX}px`, top: `${top}px`,
         zIndex: String(Math.max(-2147483647, Math.min(2147483647, p.z))),
       });
+    }
+    if (this.imageButton) {
+      const ids = [...new Set(Array.from(this.visibleImages().values(), i => i.seq))].join(",");
+      if (ids !== this.galleryIDs) this.closeGallery();
+      this.galleryIDs = ids;
+      this.imageButton.hidden = !ids;
     }
   }
 
@@ -694,6 +819,8 @@ class WinkGraphics {
         const el = this.phPool[used] || (this.phPool[used] = doc.createElement('canvas'));
         used++;
         el.style.position = 'absolute';
+        el.kittyID = image.id;
+        el.kittySeq = image.seq;
         if (el.parentNode !== this.above) this.above.appendChild(el);
         const key = [first.id, image.seq, first.prow, first.pcol, n, cw, ch, dpr, first.bg, vp.cols, vp.rows].join('|');
         if (el.dataset.key !== key) {

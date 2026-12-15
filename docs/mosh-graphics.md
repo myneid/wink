@@ -115,3 +115,23 @@ build/pixel-test "$PWD/build/Wink.app/Contents/Resources"
 The offline transport fixture substitutes SSH and Mosh. A real host test
 must additionally exercise authentication, a live Mosh session, and a
 network interruption. Do not assume a local pixel test verifies those paths.
+
+## Using images in the terminal
+
+Right-click a Kitty image to use **Quick Look**, **Copy Image**, **Save Image
+As…**, **Share…**, or **Open in Preview**. Option-drag from an image to
+Finder to request a PNG file. The **Images** button opens a gallery of
+visible images in this tab. Click a thumbnail for the same actions, or drag
+it to another application. Click **Close** to return to the terminal.
+
+The gallery also works over SSH and locally. It combines Mosh placeholder
+strips for the same image and closes when the visible image IDs change.
+It is not a history. The export is a PNG of the entire received bitmap,
+including pixels cropped out of the terminal. Check Quick Look before
+sharing. A transmitted thumbnail cannot recover an original file, filename
+or metadata. ANSI color blocks are not images.
+
+Quick Look and Preview stage temporary PNG files on the Mac. No additional
+remote fetch is needed. The destination you choose may upload the image.
+PNG menu and Option-drag transfers above 96 million base64 characters are
+declined.
