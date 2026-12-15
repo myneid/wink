@@ -81,6 +81,13 @@ EOF
 
 if [[ -n "$IDENTITY" ]]; then
   echo "Signing with: $IDENTITY"
+  # Apple validates even the remote executables inside gzip resources.
+  for cpu in arm64 amd64; do
+    helper="build/obj/mosh/darwin-$cpu"
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$helper"
+    codesign --verify --strict "$helper"
+    gzip -nc "$helper" > "$APP/Contents/Resources/MoshGraphics/darwin-$cpu.gz"
+  done
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/Helpers/wink-mosh"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
   codesign --verify --strict --verbose=1 "$APP"
