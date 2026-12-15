@@ -71,7 +71,14 @@ ID team, notarized by Apple, and the version the release says it is. If Wink
 can't write to its own folder, or is running from the disk image, it offers the
 download instead.
 
+## Kitty graphics over Mosh
+
+Wink can send image data over a separate OpenSSH connection while keeping
+the terminal on Mosh. See [setup, tab indicators and troubleshooting](docs/mosh-graphics.md).
+
 ## Build
+
+Install Go 1.22+ on the build Mac for the bundled wrapper and remote helpers.
 
 ```bash
 ./build.sh            # -> build/Wink.app

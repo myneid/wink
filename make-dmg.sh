@@ -81,6 +81,7 @@ EOF
 
 if [[ -n "$IDENTITY" ]]; then
   echo "Signing with: $IDENTITY"
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/Helpers/wink-mosh"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
   codesign --verify --strict --verbose=1 "$APP"
   if ! has_profile; then notarize_with_xcode; fi

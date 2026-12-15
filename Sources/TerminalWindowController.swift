@@ -17,6 +17,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   let tabID = UUID().uuidString
 
   private var pid: pid_t = 0
+  private var graphicsPipe: GraphicsPipe?
+  private var graphicsBadge = ""
   private var masterFD: Int32 = -1
   private var readSource: DispatchSourceRead?
   private var exitSource: DispatchSourceProcess?
@@ -207,7 +209,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   // MARK: - Program status (OSC 7501)
 
   private func applyTitle() {
-    window?.title = programStatus?.badge.map { "\($0) \(terminalTitle)" } ?? terminalTitle
+    window?.title = graphicsBadge + (programStatus?.badge.map { "\($0) \(terminalTitle)" } ?? terminalTitle)
   }
 
   // MARK: - Fit to tmux
@@ -314,6 +316,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
       if let id = bell.bellID { env["BLINK_BELL_ID"] = id }  // lets `ring` encrypt
       if bells.isCustomRelay { env["BLINK_BELL_RELAY"] = bells.relayURL }
     }
+    env.removeValue(forKey: "WINK_GRAPHICS_FD")
+    let bin = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
+    env["PATH"] = bin + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+    graphicsPipe = GraphicsPipe { [weak self] state, batch in
+      guard let self else { return }
+      if let state {
+        self.graphicsBadge = state
+        self.applyTitle()
+      }
+      if let batch { self.call("wink.moshGraphics", batch) }
+    }
+    if let fd = graphicsPipe?.writer { env["WINK_GRAPHICS_FD"] = String(fd) }
     env["SHELL"] = shell
     if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
     env.removeValue(forKey: "__CFBundleIdentifier")
@@ -323,9 +337,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     var fd: Int32 = -1
     pid = withCStrings(argv) { cargv in
       withCStrings(envp) { cenv in
-        wink_pty_spawn(shell, cargv, cenv, home, size.cols, size.rows, size.xpixel, size.ypixel, &fd)
+        wink_pty_spawn(shell, cargv, cenv, home, size.cols, size.rows, size.xpixel, size.ypixel, &fd, graphicsPipe?.writer ?? -1)
       }
     }
+    graphicsPipe?.didSpawn()
     guard pid > 0 else {
       call("wink.write", Data("\r\nwink: failed to start \(shell): \(String(cString: strerror(errno)))\r\n".utf8).base64EncodedString())
       return
@@ -452,6 +467,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   }
 
   private func terminate() {
+    graphicsPipe = nil
     guard pid > 0 else { return }
     if !exited { kill(-pid, SIGHUP); kill(pid, SIGHUP) }
     ioQueue.sync {

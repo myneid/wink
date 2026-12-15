@@ -299,7 +299,7 @@ enum BellHostDetection {
     }
     switch exe {
     case "ssh": return sshDestination(Array(argv.dropFirst()))
-    case "mosh": return moshDestination(Array(argv.dropFirst()))
+    case "mosh", "wink-mosh": return moshDestination(Array(argv.dropFirst()))
     case "mosh-client":
       // mosh hands its original arguments to mosh-client after -#.
       if let i = argv.firstIndex(of: "-#"), i + 1 < argv.count {

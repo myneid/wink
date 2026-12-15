@@ -9,7 +9,7 @@
 
 pid_t wink_pty_spawn(const char *path, char *const argv[], char *const envp[],
                      const char *cwd, unsigned short cols, unsigned short rows,
-                     unsigned short xpixel, unsigned short ypixel, int *master_fd) {
+                     unsigned short xpixel, unsigned short ypixel, int *master_fd, int graphics_fd) {
   struct winsize ws = {.ws_row = rows, .ws_col = cols, .ws_xpixel = xpixel, .ws_ypixel = ypixel};
   pid_t pid = forkpty(master_fd, NULL, NULL, &ws);
   if (pid == 0) {
@@ -18,6 +18,9 @@ pid_t wink_pty_spawn(const char *path, char *const argv[], char *const envp[],
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, NULL);
+    // Only this tab inherits its graphics writer. All other tabs' pipes
+    // stay close-on-exec. Keep the original number to avoid shell stdio.
+    if (graphics_fd >= 3) fcntl(graphics_fd, F_SETFD, 0);
     if (cwd) chdir(cwd);
     execve(path, argv, envp);
     _exit(127);
