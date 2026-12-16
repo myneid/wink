@@ -879,7 +879,7 @@ window.wink = {
         const keys = (i < 0 ? body : body.slice(0, i)).split(',');
         if (!keys.every(k => /^[A-Za-z]=[a-zA-Z0-9+-]+$/.test(k)) ||
             keys.some(k => k.startsWith('t=') && k !== 't=d') ||
-            keys.some(k => k.startsWith('a=') && !/^a=[tTpdfac]$/.test(k))) continue;
+            keys.some(k => k.startsWith('a=') && !/^a=[tTpdfacV]$/.test(k))) continue;
         const header = keys.filter(k => !k.startsWith('q=')).concat('q=2').join(',');
         await g.command(header + (i < 0 ? '' : body.slice(i)));
       }

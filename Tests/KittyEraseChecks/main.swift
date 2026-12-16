@@ -35,6 +35,7 @@ let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 
 let png = bitmap.representation(using: .png, properties: [:])!.base64EncodedString()
 
 let config = WKWebViewConfiguration()
+let capture = CommandLine.arguments.count > 2 ? try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])).base64EncodedString() : ""
 let handler = Handler()
 config.userContentController.add(handler, name: "wink")
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 400), styleMask: [.titled],
@@ -104,8 +105,45 @@ func check() {
     if (!g.dragPNG(rect.left+1, rect.top+1)?.startsWith("iVBOR")) throw Error("missing drag PNG");
     ph.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, clientX:rect.left+1, clientY:rect.top+1}));
     await new Promise(resolve => setTimeout(resolve, 100));
+    if (capture) {
+      const deliver = async s => { wink.moshGraphics(s); await g.moshQueue; };
+      const find = label => Array.from(g.t.document_.querySelectorAll('button')).find(b => b.textContent === label);
+      const waitFor = async condition => {
+        for (let n=0; n<100; n++) {
+          if (condition()) return;
+          await new Promise(r => setTimeout(r,50));
+        }
+        throw Error('Timeout: '+condition);
+      };
+      const packets = atob(capture).split(String.fromCharCode(27)+'_G').slice(1).map(p=>p.slice(0,-2));
+      const asBatch = parts => btoa(parts.join(String.fromCharCode(10)));
+      await deliver(asBatch(packets.slice(1)));
+      if (find('▶ Play video')) throw Error('accepted missing first packet');
+      await deliver(asBatch(packets));
+      const button = find('▶ Play video');
+      if (!button || g.t.document_.querySelector('video')) throw Error('missing offer or autoplay');
+      button.click();
+      const v = g.t.document_.querySelector('video');
+      v.muted = true;
+      await waitFor(() => v.error || v.currentTime > 0.1);
+      if (v.error) throw Error('decoder: '+v.error.message);
+      if (!v.controls || !v.videoWidth || !v.playsInline || !v.src.startsWith('blob:')) throw Error('missing controls or video');
+      const audio = v.audioTracks ? v.audioTracks.length : Number(v.webkitAudioDecodedByteCount > 0);
+      if (!audio) throw Error('no audio track');
+      v.pause();
+      v.currentTime = 2;
+      await waitFor(() => !v.seeking && Math.abs(v.currentTime-2) < 0.1);
+      v.parentNode.querySelector('button').click();
+      if (v.isConnected || v.hasAttribute('src') || !v.paused) throw Error('failed cleanup');
+      await deliver(asBatch(packets));
+      if (find('▶ Play video')) throw Error('reopened on replay');
+      const second = atob(capture).replace(/,i=[0-9]+,/g, ',i=3000000000,');
+      t.interpret(second);
+      await waitFor(() => find('▶ Play video'));
+      g.dismissVideo();
+    }
     return true;
-    """, arguments: ["png": png], in: nil, in: .page) { result in
+    """, arguments: ["png": png, "capture": capture], in: nil, in: .page) { result in
     switch result {
     case .success(let ok as Bool) where ok:
       precondition(handler.sizes == [8, 1], "Wrong PNGs: \(handler.sizes)")

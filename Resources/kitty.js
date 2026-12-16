@@ -46,6 +46,7 @@ class WinkGraphics {
     const keys = parseKeys(semi < 0 ? body : body.slice(0, semi));
     const payload = semi < 0 ? '' : body.slice(semi + 1);
 
+    if (keys.a === 'V') return this.videoChunk(keys, payload);
     if (this.upload) {
       const isChunk = Object.keys(keys).every((k) => k === 'm' || k === 'q' ||
           (this.upload.keys.a === 'f' && (k === 'a' || k === 'i' || k === 'I') && keys[k] === this.upload.keys[k]));
@@ -70,6 +71,80 @@ class WinkGraphics {
       return null;
     }
     return this.run(keys, payload);
+  }
+
+  // Private direct-only extension. Offsets make dropped or replayed packets
+  // distinguishable from a complete file; no terminal file/URL access.
+  videoChunk(k, payload) {
+    const {i, S, O} = k;
+    if (![i, S, O].every(Number.isSafeInteger) || i < 1 || S < 16 ||
+        S > 16 * 1024 * 1024 || O < 0 || O >= S || (k.t && k.t !== 'd') ||
+        !payload || payload.length > 4096 || this.recentVideos?.includes(i)) return;
+    let bytes;
+    try { bytes = base64Bytes(payload); } catch { return; }
+    if (!bytes.length || O + bytes.length > S) return;
+    if (!O) {
+      if (String.fromCharCode(...bytes.subarray(4, 8)) !== 'ftyp') return;
+      this.videoUpload = {id: i, size: S, used: 0, chunks: []};
+    }
+    const u = this.videoUpload;
+    if (!u || u.id !== i || u.size !== S || u.used !== O) return;
+    if (u.chunks.length >= 8192) return;
+    u.chunks.push(bytes);
+    u.used += bytes.length;
+    clearTimeout(this.videoTimeout);
+    if (u.used < S) {
+      this.videoTimeout = setTimeout(() => { this.videoUpload = null; }, 30000);
+      return;
+    }
+    this.videoUpload = null;
+    this.recentVideos = [i, ...(this.recentVideos || [])].slice(0, 64);
+    this.offerVideo(new Blob(u.chunks, {type: 'video/mp4'}));
+  }
+
+  offerVideo(blob) {
+    this.dismissVideo?.();
+    const doc = this.t.document_;
+    const panel = doc.createElement('div');
+    panel.style.cssText = 'position:fixed;right:8px;top:52px;z-index:11000;background:#151824;color:white;display:flex;align-items:center;gap:8px;padding:8px;border-radius:12px;font:14px system-ui;box-shadow:0 3px 18px #0008';
+    const button = text => {
+      const b = doc.createElement('button');
+      b.textContent = text;
+      b.style.cssText = 'background:#343c56;color:white;border:0;border-radius:8px;font:inherit;min-height:40px;padding:0 14px;cursor:pointer';
+      panel.appendChild(b);
+      return b;
+    };
+    const play = button('▶ Play video');
+    const close = button('Close');
+    const video = doc.createElement('video');
+    video.controls = video.playsInline = true;
+    video.style.cssText = 'width:100%;min-height:0;flex:1;background:black;object-fit:contain';
+    let url;
+    this.dismissVideo = close.onclick = () => {
+      video.onerror = null;
+      if (url) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        URL.revokeObjectURL(url);
+      }
+      panel.remove();
+      this.dismissVideo = null;
+    };
+    play.onclick = () => {
+      play.remove();
+      panel.style.cssText += ';inset:8px;flex-direction:column;align-items:end';
+      panel.appendChild(video);
+      const error = () => {
+        if (!panel.isConnected || !video.error) return;
+        video.replaceWith(doc.createTextNode('Cannot play this MP4. Try H.264 video with AAC audio.'));
+      };
+      video.onerror = error;
+      url = URL.createObjectURL(blob);
+      video.src = url;
+      video.play().catch(error);
+    };
+    doc.body.appendChild(panel);
   }
 
   run(keys, payload) {
