@@ -24,6 +24,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   private var masterFD: Int32 = -1
   private var readSource: DispatchSourceRead?
   private var exitSource: DispatchSourceProcess?
+  private let inputQueue = DispatchQueue(label: "wink.input")
   private let ioQueue = DispatchQueue(label: "wink.pty")
 
   // Output coalescing and flow control (accessed on ioQueue).
@@ -101,8 +102,40 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     call("wink.init", opts)
   }
 
+  private var offeredImage: (String, String)?
+  private var imageRequest: (String, TimeInterval)?
+
+  fileprivate var awaitingImage: Bool {
+    guard let (_, deadline) = imageRequest else { return false }
+    return ProcessInfo.processInfo.systemUptime < deadline
+  }
+
+  fileprivate func pasteImage(_ image: NSImage) {
+    guard awaitingImage, let (nonce, _) = imageRequest else { return }
+    imageRequest = nil
+    let png = image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?
+      .representation(using: .png, properties: [:])
+    var body = "error"
+    if let png, png.count <= 3_000_000 { body = png.base64EncodedString() }
+    offeredImage = (nonce, body)
+    write(Data("\u{1b}[200~BWOffer:\(nonce)\u{1b}[201~".utf8))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      if self?.offeredImage?.0 == nonce { self?.offeredImage = nil }
+    }
+  }
+
   fileprivate func handle(_ body: [String: Any]) {
     switch body["op"] as? String {
+    case "imageAccept":
+      guard let (nonce, encoded) = offeredImage, body["nonce"] as? String == nonce else { break }
+      offeredImage = nil
+      write(Data("\u{1b}[200~BWImage:\(nonce):\(encoded)\u{1b}[201~".utf8))
+    case "imageRequest":
+      offeredImage = nil
+      if let token = body["nonce"] as? String,
+         token.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil {
+        imageRequest = (token, ProcessInfo.processInfo.systemUptime + 15)
+      }
     case "imageMenu":
       imageMenu = TerminalImageMenu(payload: body["data"], in: webView)
       imageMenu?.show()
@@ -422,10 +455,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
 
   private func write(_ data: Data) {
     guard masterFD >= 0 else { return }
-    ioQueue.async { [fd = masterFD] in
+    let fd = dup(masterFD)
+    guard fd >= 0 else { return }
+    inputQueue.async {
+      defer { Darwin.close(fd) }
+      let deadline = ProcessInfo.processInfo.systemUptime + 30
       data.withUnsafeBytes { raw in
         var off = 0
-        while off < raw.count {
+        while off < raw.count && ProcessInfo.processInfo.systemUptime < deadline {
           let n = Darwin.write(fd, raw.baseAddress! + off, raw.count - off)
           if n > 0 { off += n }
           else if errno == EAGAIN || errno == EINTR { usleep(1000) }
@@ -533,13 +570,17 @@ final class TerminalWebView: WKWebView {
   @objc func copy(_ sender: Any?) { terminal?.call("wink.copySelection") }
 
   @objc func paste(_ sender: Any?) {
+    if let terminal, terminal.awaitingImage, let image = NSImage(pasteboard: .general) {
+      terminal.pasteImage(image)
+      return
+    }
     if let text = NSPasteboard.general.string(forType: .string) { terminal?.call("wink.paste", text) }
   }
 
   override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
     switch item.action {
     case #selector(copy(_:)): return true
-    case #selector(paste(_:)): return NSPasteboard.general.string(forType: .string) != nil
+    case #selector(paste(_:)): return terminal?.awaitingImage == true || NSPasteboard.general.string(forType: .string) != nil
     default: return super.validateUserInterfaceItem(item)
     }
   }
