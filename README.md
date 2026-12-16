@@ -170,7 +170,7 @@ viu can draw pictures right in the terminal.
   and come back when you return.
 - **Reporting sizes:** Wink reports the window and cell sizes in pixels
   (`TIOCGWINSZ`, `CSI 14/16/18 t`), so tools size their images correctly.
-- **Not supported:** animation.
+- **Animation:** Use `kitten icat --transfer-mode=stream example.gif` in a direct terminal. The sender decodes the GIF into Kitty frames; sending raw GIF bytes or a single converted PNG does not animate. For Mosh, use a sender with Unicode placeholders. Playback supports frame uploads and edits (`a=f`), timing, seeking and loops (`a=a`), and composition (`a=c`). Each frame uses a full RGBA bitmap, sharing the 320 MiB image budget, with at most 4096 frames per image. This is not a video decoder.
 
 To try it, use the `wink-icat` script in this repo (no dependencies; converts
 JPEG, HEIC, GIF and other formats with macOS's `sips`):

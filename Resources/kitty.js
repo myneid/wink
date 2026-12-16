@@ -16,7 +16,7 @@
 // scanning the visible rows, which is what lets tmux and others move images
 // around as ordinary text.
 //
-// Not supported: animation (a=f, a=a, a=c).
+// Animation frames, playback and composition (a=f, a=a, a=c).
 
 (() => {
 
@@ -47,7 +47,8 @@ class WinkGraphics {
     const payload = semi < 0 ? '' : body.slice(semi + 1);
 
     if (this.upload) {
-      const isChunk = Object.keys(keys).every((k) => k === 'm' || k === 'q');
+      const isChunk = Object.keys(keys).every((k) => k === 'm' || k === 'q' ||
+          (this.upload.keys.a === 'f' && (k === 'a' || k === 'i' || k === 'I') && keys[k] === this.upload.keys[k]));
       if (isChunk) {
         const u = this.upload;
         u.payload.push(payload);
@@ -85,9 +86,141 @@ class WinkGraphics {
       case 'd':
         this.remove(keys);
         return null;
+      case 'f': case 'a': case 'c':
+        return this.animate(keys, payload);
       default:
-        this.reply(keys, 'ENOTSUP:Animation is not supported');
+        this.reply(keys, 'ENOTSUP:Unknown graphics action');
         return null;
+    }
+  }
+
+  async animate(k, payload) {
+    const image = this.findImage(k);
+    if (!image) return this.reply(k, 'ENOENT:Unknown image');
+    const a = image.animation ||= {
+      frames: [{bitmap: image.bitmap, gap: 0}], index: 0, state: 1, loops: 0, limit: 0,
+    };
+    const frame = n => {
+      if (!a.frames[n - 1]) throw new GraphicsError('ENOENT', 'Unknown frame');
+      return a.frames[n - 1];
+    };
+    try {
+      if (k.a === 'a') {
+        if (k.s && ![1, 2, 3].includes(k.s)) throw new GraphicsError('EINVAL', 'Invalid state');
+        if (k.c) frame(k.c);
+        if (k.r) frame(k.r);
+        if (k.r && k.z) frame(k.r).gap = Math.max(0, k.z);
+        if (k.c) a.index = k.c - 1;
+        if (k.v) a.limit = k.v - 1;
+        if (k.s) a.state = k.s;
+        if (a.state === 1) a.loops = 0;
+        clearTimeout(a.timer);
+        a.timer = null;
+      } else {
+        const compose = k.a === 'c';
+        const dest = compose ? frame(k.c) : k.r ? frame(k.r) : null;
+        const base = dest || (k.c && frame(k.c));
+        const size = image.width * image.height * 4;
+        if (!dest && (a.frames.length >= 4096 || this.bytesUsed + size > this.constructor.QUOTA))
+          throw new GraphicsError('ENOSPC', 'Animation quota exceeded');
+        const {x = 0, y = 0} = k;
+        let source, sx = 0, sy = 0, w, h;
+        const fits = (left, top) => [left, top, w, h].every(Number.isSafeInteger) &&
+            left >= 0 && top >= 0 && w > 0 && h > 0 &&
+            left + w <= image.width && top + h <= image.height;
+        if (compose) {
+          source = frame(k.r).bitmap;
+          sx = k.X || 0;
+          sy = k.Y || 0;
+          w = k.w || image.width;
+          h = k.h || image.height;
+          if (!fits(sx, sy) || (source === dest.bitmap && Math.abs(sx-x) < w && Math.abs(sy-y) < h))
+            throw new GraphicsError('EINVAL', 'Invalid source or overlapping rectangles');
+        } else {
+          let bytes = await this.load(k, payload);
+          if (k.o === 'z') bytes = await inflate(bytes);
+          source = (await decodeImage(k, bytes)).bitmap;
+          w = source.width;
+          h = source.height;
+        }
+        const canvas = this.t.document_.createElement('canvas');
+        let bitmap;
+        try {
+          if (!fits(x, y)) throw new GraphicsError('EINVAL', 'Frame outside image');
+          if (this.images.get(image.id) !== image) return;
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new GraphicsError('ENOSPC', 'Frame allocation failed');
+          if (base) ctx.drawImage(base.bitmap, 0, 0);
+          else if (k.Y) {
+            ctx.fillStyle = '#' + (k.Y >>> 0).toString(16).padStart(8, '0');
+            ctx.fillRect(0, 0, image.width, image.height);
+          }
+          if ((compose ? k.C : k.X) === 1) ctx.clearRect(x, y, w, h);
+          ctx.drawImage(source, sx, sy, w, h, x, y, w, h);
+          bitmap = await createImageBitmap(canvas);
+        } finally {
+          if (!compose) source.close();
+          canvas.width = 0;
+        }
+        // The Mosh and terminal queues can both finish uploads during decode.
+        if (!dest && (a.frames.length >= 4096 || this.bytesUsed + size > this.constructor.QUOTA)) {
+          bitmap.close();
+          throw new GraphicsError('ENOSPC', 'Animation quota exceeded');
+        }
+        if (this.images.get(image.id) !== image || (dest && !a.frames.includes(dest))) {
+          bitmap.close();
+          return;
+        }
+        if (dest) {
+          dest.bitmap.close();
+          dest.bitmap = bitmap;
+          if (!compose && k.z) dest.gap = Math.max(0, k.z);
+        } else {
+          a.frames.push({bitmap, gap: Math.max(0, k.z || 40)});
+          this.bytesUsed += size;
+          image.bytes += size;
+        }
+      }
+      this.playFrame(image);
+      if (k.a === 'f') this.reply(k, 'OK', image);
+    } catch (e) {
+      this.reply(k, e instanceof GraphicsError ? e.message : 'EINVAL:' + e.message);
+    }
+  }
+
+  // Loading waits at the tail. Keep the current deadline while new data arrives.
+  playFrame(image) {
+    const a = image.animation;
+    if (!a) return;
+    let gap = a.frames[a.index].gap;
+    if (!a.timer && a.state !== 1 && image.placements.size) {
+      const advance = () => {
+        if (a.index + 1 < a.frames.length) a.index++;
+        else if (a.state === 2) return false;
+        else if (a.limit && ++a.loops >= a.limit) {
+          a.state = 1;
+          a.loops = 0;
+          return false;
+        } else a.index = 0;
+        return true;
+      };
+      // Never spin on a sequence of gapless frames.
+      for (let n = 0; !gap && n < a.frames.length && advance(); n++)
+        gap = a.frames[a.index].gap;
+      if (gap && a.frames.length > 1 && !(a.state === 2 && a.index === a.frames.length - 1)) {
+        a.timer = setTimeout(() => {
+          a.timer = null;
+          if (advance()) this.playFrame(image);
+        }, Math.min(gap, 2147483647));
+      }
+    }
+    const bitmap = a.frames[a.index].bitmap;
+    if (bitmap !== image.bitmap) {
+      image.bitmap = bitmap;
+      image.revision = (image.revision || 0) + 1;
+      this.scheduleRender();
     }
   }
 
@@ -186,6 +319,7 @@ class WinkGraphics {
     const old = image.placements.get(p.key);
     if (old) this.dropPlacement(old);
     image.placements.set(p.key, p);
+    this.playFrame(image);
     if (!p.virtual && !p.parent && keys.C !== 1) this.moveCursorPast(p);
     this.reply(keys, 'OK', image);
     this.scheduleRender();
@@ -269,7 +403,25 @@ class WinkGraphics {
       case 'x': victims = real.filter(hits(keys.x, null)); break;
       case 'y': victims = real.filter(hits(null, keys.y)); break;
       case 'z': victims = real.filter((p) => p.z === (keys.z || 0)); break;
-      case 'f': break; // animation frames: nothing to do
+      case 'f': {
+        const image = this.findImage(keys);
+        const a = image && image.animation;
+        if (!a || a.frames.length === 1) {
+          if (image && free && (!keys.r || keys.r === 1)) this.deleteImage(image);
+          break;
+        }
+        const index = (keys.r || 1) - 1;
+        if (!a.frames[index]) break;
+        clearTimeout(a.timer);
+        a.timer = null;
+        a.frames.splice(index, 1)[0].bitmap.close();
+        const size = image.width * image.height * 4;
+        this.bytesUsed -= size;
+        image.bytes -= size;
+        if (index < a.index || a.index === a.frames.length) a.index--;
+        this.playFrame(image);
+        break;
+      }
     }
     for (const p of victims) {
       this.dropPlacement(p);
@@ -331,6 +483,10 @@ class WinkGraphics {
     if (p.dropped) return;
     p.dropped = true;
     p.image.placements.delete(p.key);
+    if (!p.image.placements.size && p.image.animation) {
+      clearTimeout(p.image.animation.timer);
+      p.image.animation.timer = null;
+    }
     if (p.el) p.el.remove();
     // Relative placements live and die with their parent.
     for (const q of [...this.allPlacements()]) if (q.parent === p) this.dropPlacement(q);
@@ -341,7 +497,10 @@ class WinkGraphics {
     for (const p of [...image.placements.values()]) this.dropPlacement(p);
     this.images.delete(image.id);
     this.bytesUsed -= image.bytes;
-    image.bitmap.close();
+    if (image.animation) {
+      clearTimeout(image.animation.timer);
+      for (const f of image.animation.frames) f.bitmap.close();
+    } else image.bitmap.close();
   }
 
   /** Keeps decoded pixels under the quota: unplaced images go first, oldest first. */
@@ -720,7 +879,7 @@ class WinkGraphics {
       p.el.kittyID = p.image.id;
       p.el.kittySeq = p.image.seq;
       if (p.el.parentNode !== layer) layer.appendChild(p.el);
-      const key = `${p.dw}x${p.dh}@${dpr}`;
+      const key = `${p.dw}x${p.dh}@${dpr}:${p.image.revision || 0}`;
       if (p.drawn !== key) {
         p.drawn = key;
         drawSlice(p.el, p.image, p.src, 0, 0, p.dw, p.dh, p.dw, p.dh, dpr, null);
@@ -822,7 +981,7 @@ class WinkGraphics {
         el.kittyID = image.id;
         el.kittySeq = image.seq;
         if (el.parentNode !== this.above) this.above.appendChild(el);
-        const key = [first.id, image.seq, first.prow, first.pcol, n, cw, ch, dpr, first.bg, vp.cols, vp.rows].join('|');
+        const key = [first.id, image.seq, image.revision, first.prow, first.pcol, n, cw, ch, dpr, first.bg, vp.cols, vp.rows].join('|');
         if (el.dataset.key !== key) {
           el.dataset.key = key;
           drawSlice(el, image, vp.src, ox, oy, fw, fh, n * cw, ch, dpr, first.bg);
