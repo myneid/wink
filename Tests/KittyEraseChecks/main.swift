@@ -88,6 +88,18 @@ func check() {
     if (!ph) throw Error('no Mosh placeholder canvas');
     const pixel = ph.getContext('2d').getImageData(ph.width>>1,ph.height>>1,1,1).data;
     if (Array.from(pixel).join(',') !== '255,0,0,255') throw Error('wrong Mosh pixel: '+pixel);
+    const batch = async body => {
+      wink.moshGraphics(btoa(body));
+      await g.moshQueue;
+      await write('');
+      g.render();
+    };
+    const color = () => Array.from(ph.getContext('2d').getImageData(ph.width>>1,ph.height>>1,1,1).data).join(',');
+    await batch(['a=f,i=1193046,f=32,s=1,v=1,m=1;AAD/', 'a=f,m=0;/w==',
+                 'a=a,i=1193046,r=1,z=30,s=3,v=2'].join('\\n'));
+    if (color() !== '0,0,255,255') throw Error('animation did not reach blue: '+color());
+    await batch('a=c,i=1193046,r=1,c=2,C=1');
+    if (color() !== '255,0,0,255') throw Error('composition did not repaint');
     const rect = ph.getBoundingClientRect();
     if (!g.dragPNG(rect.left+1, rect.top+1)?.startsWith("iVBOR")) throw Error("missing drag PNG");
     ph.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, clientX:rect.left+1, clientY:rect.top+1}));
