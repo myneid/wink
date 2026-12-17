@@ -648,14 +648,34 @@ function _trimUrl(url) {
 /** A row plus the rows it wraps into (hterm marks wrapped rows line-overflow). */
 function _logicalLine(row) {
   const isRow = (n) => n && n.nodeName === 'X-ROW';
-  const rows = [row];
-  while (isRow(rows[0].previousSibling) && rows[0].previousSibling.hasAttribute('line-overflow')) {
-    rows.unshift(rows[0].previousSibling);
+  // NNW and EliteMail repaint independent rows. Paired gutter marks
+  // distinguish a split URL from adjacent prose, padding and sidebars.
+  function boundary(a, b) {
+    if (!isRow(a) || !isRow(b)) return null;
+    const end = a.textContent.lastIndexOf('↩');
+    const start = b.textContent.lastIndexOf('↪');
+    if (end > 0 && start >= 0 && !a.textContent.slice(end+1).trim() &&
+        /\S/.test(a.textContent[end-1]) && /^\S/.test(b.textContent.slice(start+1))) {
+      return [end, start+1];
+    }
+    return a.hasAttribute('line-overflow') ? [a.textContent.length, 0] : null;
   }
-  while (rows[rows.length - 1].hasAttribute('line-overflow') && isRow(rows[rows.length - 1].nextSibling)) {
-    rows.push(rows[rows.length - 1].nextSibling);
+  const parts = [{row, start: 0, end: row.textContent.length}];
+  for (;;) {
+    const first = parts[0], prev = first.row.previousSibling;
+    const edge = boundary(prev, first.row);
+    if (!edge) break;
+    first.start = edge[1];
+    parts.unshift({row: prev, start: 0, end: edge[0]});
   }
-  return rows;
+  for (;;) {
+    const last = parts[parts.length-1], next = last.row.nextSibling;
+    const edge = boundary(last.row, next);
+    if (!edge) break;
+    last.end = edge[0];
+    parts.push({row: next, start: edge[1], end: next.textContent.length});
+  }
+  return parts;
 }
 
 /** DOM position of character `offset` within a row's text. */
@@ -677,9 +697,10 @@ function _urlAt(doc, x, y) {
   if (!caret || !row.contains(caret.startContainer)) return null;
 
   // Character offset of the point within the whole (possibly wrapped) line.
-  const rows = _logicalLine(row);
-  const texts = rows.map((r) => r.textContent);
-  let offset = 0;
+  const parts = _logicalLine(row);
+  const rows = parts.map(p => p.row);
+  const texts = parts.map(p => p.row.textContent.slice(p.start, p.end));
+  let offset = -parts[rows.indexOf(row)].start;
   for (let i = 0; i < rows.indexOf(row); i++) offset += texts[i].length;
   const walker = doc.createTreeWalker(row, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode()) && node !== caret.startContainer;) offset += node.length;
@@ -687,6 +708,7 @@ function _urlAt(doc, x, y) {
 
   const line = texts.join('');
   for (const m of line.matchAll(_urlPattern)) {
+    if (m[0].endsWith("↩")) continue; // Missing continuation row.
     const text = _trimUrl(m[0]);
     const start = m.index, end = m.index + text.length;
     if (offset < start || offset > end) continue;
@@ -699,7 +721,8 @@ function _urlAt(doc, x, y) {
       const e = Math.min(end, rowStart + texts[i].length) - rowStart;
       rowStart += texts[i].length;
       if (s >= e) return;
-      const a = _rowPosition(r, s), b = _rowPosition(r, e);
+      const base = parts[i].start;
+      const a = _rowPosition(r, base+s), b = _rowPosition(r, base+e);
       if (!a || !b) return;
       const range = doc.createRange();
       range.setStart(a[0], a[1]);
