@@ -3,23 +3,29 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP=build/Wink.app
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/obj
+OUT_DIR=${WINK_BUILD_DIR:-build}
+APP="$OUT_DIR/Wink.app"
+if [[ -n "${WINK_BUILD_DIR:-}" ]]; then
+  [[ ! -e "$APP" ]] || { echo "Use a fresh WINK_BUILD_DIR" >&2; exit 1; }
+else
+  rm -rf "$APP"
+fi
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT_DIR/obj"
 
-clang -c -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 Sources/pty.c -o build/obj/pty.o
+clang -c -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 Sources/pty.c -o "$OUT_DIR/obj"/pty.o
 swiftc -O -swift-version 5 \
   -target arm64-apple-macos13.0 -import-objc-header Sources/pty.h \
-  Sources/*.swift build/obj/pty.o -o build/obj/Wink-arm64
+  Sources/*.swift "$OUT_DIR/obj"/pty.o -o "$OUT_DIR/obj"/Wink-arm64
 swiftc -O -swift-version 5 \
   -target x86_64-apple-macos13.0 -import-objc-header Sources/pty.h \
-  Sources/*.swift build/obj/pty.o -o build/obj/Wink-x86_64
-lipo -create build/obj/Wink-arm64 build/obj/Wink-x86_64 -output "$APP/Contents/MacOS/Wink"
+  Sources/*.swift "$OUT_DIR/obj"/pty.o -o "$OUT_DIR/obj"/Wink-x86_64
+lipo -create "$OUT_DIR/obj"/Wink-arm64 "$OUT_DIR/obj"/Wink-x86_64 -output "$APP/Contents/MacOS/Wink"
 
 cp Info.plist "$APP/Contents/"
 # AppManager is host UI, not a discoverable plugin. Never copy plugin sources into the app.
 rsync -a --exclude '/Plugins/' Resources/ "$APP/Contents/Resources/"
 cp -R Resources/Plugins/org.blink.apps "$APP/Contents/Resources/AppManager"
+bash tools/mosh/build.sh "$(cd "$APP" && pwd)" "$(cd "$OUT_DIR/obj" && pwd)/mosh"
 codesign --force --sign - "$APP"
 echo "Built $APP"
 

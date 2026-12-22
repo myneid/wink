@@ -5,6 +5,8 @@ import UserNotifications
 // One terminal = one window (shown as a native tab) = one PTY + one hterm.
 final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate {
   private let webView: TerminalWebView
+  private var imageMenu: TerminalImageMenu?
+  private var imageDrag: TerminalImageDrag?
   private let command: [String]?
   /// The Hosts-menu host this tab was opened for, if any (picks its bell).
   private let host: String?
@@ -17,9 +19,12 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   let tabID = UUID().uuidString
 
   private var pid: pid_t = 0
+  private var graphicsPipe: GraphicsPipe?
+  private var graphicsBadge = ""
   private var masterFD: Int32 = -1
   private var readSource: DispatchSourceRead?
   private var exitSource: DispatchSourceProcess?
+  private let inputQueue = DispatchQueue(label: "wink.input")
   private let ioQueue = DispatchQueue(label: "wink.pty")
 
   // Output coalescing and flow control (accessed on ioQueue).
@@ -68,6 +73,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     window.delegate = self
     webView.terminal = self
+    imageDrag = TerminalImageDrag(view: webView)
     config.userContentController.add(WeakScriptHandler(self), name: "wink")
     webView.navigationDelegate = self
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
@@ -96,8 +102,43 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     call("wink.init", opts)
   }
 
+  private var offeredImage: (String, String)?
+  private var imageRequest: (String, TimeInterval)?
+
+  fileprivate var awaitingImage: Bool {
+    guard let (_, deadline) = imageRequest else { return false }
+    return ProcessInfo.processInfo.systemUptime < deadline
+  }
+
+  fileprivate func pasteImage(_ image: NSImage) {
+    guard awaitingImage, let (nonce, _) = imageRequest else { return }
+    imageRequest = nil
+    let png = image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?
+      .representation(using: .png, properties: [:])
+    var body = "error"
+    if let png, png.count <= 3_000_000 { body = png.base64EncodedString() }
+    offeredImage = (nonce, body)
+    write(Data("\u{1b}[200~BWOffer:\(nonce)\u{1b}[201~".utf8))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      if self?.offeredImage?.0 == nonce { self?.offeredImage = nil }
+    }
+  }
+
   fileprivate func handle(_ body: [String: Any]) {
     switch body["op"] as? String {
+    case "imageAccept":
+      guard let (nonce, encoded) = offeredImage, body["nonce"] as? String == nonce else { break }
+      offeredImage = nil
+      write(Data("\u{1b}[200~BWImage:\(nonce):\(encoded)\u{1b}[201~".utf8))
+    case "imageRequest":
+      offeredImage = nil
+      if let token = body["nonce"] as? String,
+         token.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil {
+        imageRequest = (token, ProcessInfo.processInfo.systemUptime + 15)
+      }
+    case "imageMenu":
+      imageMenu = TerminalImageMenu(payload: body["data"], in: webView)
+      imageMenu?.show()
     case "ready":
       let size = TermSize(body)
       if !ready {
@@ -207,7 +248,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   // MARK: - Program status (OSC 7501)
 
   private func applyTitle() {
-    window?.title = programStatus?.badge.map { "\($0) \(terminalTitle)" } ?? terminalTitle
+    window?.title = graphicsBadge + (programStatus?.badge.map { "\($0) \(terminalTitle)" } ?? terminalTitle)
   }
 
   // MARK: - Fit to tmux
@@ -314,6 +355,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
       if let id = bell.bellID { env["BLINK_BELL_ID"] = id }  // lets `ring` encrypt
       if bells.isCustomRelay { env["BLINK_BELL_RELAY"] = bells.relayURL }
     }
+    env.removeValue(forKey: "WINK_GRAPHICS_FD")
+    let bin = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
+    env["PATH"] = bin + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+    graphicsPipe = GraphicsPipe { [weak self] state, batch in
+      guard let self else { return }
+      if let state {
+        self.graphicsBadge = state
+        self.applyTitle()
+      }
+      if let batch { self.call("wink.moshGraphics", batch) }
+    }
+    if let fd = graphicsPipe?.writer { env["WINK_GRAPHICS_FD"] = String(fd) }
     env["SHELL"] = shell
     if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
     env.removeValue(forKey: "__CFBundleIdentifier")
@@ -323,9 +376,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
     var fd: Int32 = -1
     pid = withCStrings(argv) { cargv in
       withCStrings(envp) { cenv in
-        wink_pty_spawn(shell, cargv, cenv, home, size.cols, size.rows, size.xpixel, size.ypixel, &fd)
+        wink_pty_spawn(shell, cargv, cenv, home, size.cols, size.rows, size.xpixel, size.ypixel, &fd, graphicsPipe?.writer ?? -1)
       }
     }
+    graphicsPipe?.didSpawn()
     guard pid > 0 else {
       call("wink.write", Data("\r\nwink: failed to start \(shell): \(String(cString: strerror(errno)))\r\n".utf8).base64EncodedString())
       return
@@ -401,10 +455,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
 
   private func write(_ data: Data) {
     guard masterFD >= 0 else { return }
-    ioQueue.async { [fd = masterFD] in
+    let fd = dup(masterFD)
+    guard fd >= 0 else { return }
+    inputQueue.async {
+      defer { Darwin.close(fd) }
+      let deadline = ProcessInfo.processInfo.systemUptime + 30
       data.withUnsafeBytes { raw in
         var off = 0
-        while off < raw.count {
+        while off < raw.count && ProcessInfo.processInfo.systemUptime < deadline {
           let n = Darwin.write(fd, raw.baseAddress! + off, raw.count - off)
           if n > 0 { off += n }
           else if errno == EAGAIN || errno == EINTR { usleep(1000) }
@@ -452,6 +510,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
   }
 
   private func terminate() {
+    graphicsPipe = nil
     guard pid > 0 else { return }
     if !exited { kill(-pid, SIGHUP); kill(pid, SIGHUP) }
     ioQueue.sync {
@@ -511,13 +570,17 @@ final class TerminalWebView: WKWebView {
   @objc func copy(_ sender: Any?) { terminal?.call("wink.copySelection") }
 
   @objc func paste(_ sender: Any?) {
+    if let terminal, terminal.awaitingImage, let image = NSImage(pasteboard: .general) {
+      terminal.pasteImage(image)
+      return
+    }
     if let text = NSPasteboard.general.string(forType: .string) { terminal?.call("wink.paste", text) }
   }
 
   override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
     switch item.action {
     case #selector(copy(_:)): return true
-    case #selector(paste(_:)): return NSPasteboard.general.string(forType: .string) != nil
+    case #selector(paste(_:)): return terminal?.awaitingImage == true || NSPasteboard.general.string(forType: .string) != nil
     default: return super.validateUserInterfaceItem(item)
     }
   }

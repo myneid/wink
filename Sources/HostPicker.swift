@@ -939,6 +939,10 @@ private final class HostEditor {
       Row(kind: .choice, label: "Remote IP", get: { Self.remoteIPs[min(2, max(0, $0.d.moshExperimentalIP ?? 0))] },
           cycle: { e, step in e.d.moshExperimentalIP = ((e.d.moshExperimentalIP ?? 0) + step + 3) % 3 }),
       text("Startup", \.moshStartup, "command to run, e.g. tmux new -As main"),
+      Row(kind: .choice, label: "Kitty graphics", get: { $0.d.moshGraphics == true ? "yes" : "no" },
+          cycle: { e, _ in e.d.moshGraphics = e.d.moshGraphics != true }),
+      Row(kind: .choice, label: "Install helper", get: { $0.d.moshInstallGraphics == true ? "yes" : "no" },
+          cycle: { e, _ in e.d.moshInstallGraphics = e.d.moshInstallGraphics != true }),
       Row(kind: .section, label: "More ssh config"),
     ]
     for i in extra.indices {

@@ -266,6 +266,16 @@ const ProgramStatus = (() => {
     hterm.VT.OSC['7501'] = function(parseState) {
       const s = parseState.args[0] || '';
       const terminal = this.terminal;
+      const accept = /^BWAccept=([a-f0-9]{32})$/.exec(s);
+      if (accept) {
+        _post('imageAccept', {nonce: accept[1]});
+        return;
+      }
+      const image = /^BWImage=([a-f0-9]{32})$/.exec(s);
+      if (image) {
+        _post('imageRequest', {nonce: image[1]});
+        return;
+      }
       if (s.trim() === '?') {
         // Answered synchronously, so it precedes any DA1 reply the program
         // asked for right after: that ordering is the feature test.
@@ -853,6 +863,27 @@ window.wink = {
     t.io.writeUTF8(text);
     _scheduleWideSymbols();
     if (t.graphics.images.size) t.graphics.scheduleRender();
+  },
+
+  // Independent of the PTY parser: never evaluate a frame as shell input,
+  // a terminal escape, a local-file request or a capability response.
+  moshGraphics(b64) {
+    if (!_ready || !t.graphics) return;
+    const g = t.graphics;
+    const frames = atob(b64).split('\n');
+    g.moshQueue = (g.moshQueue || Promise.resolve()).then(async () => {
+      for (const body of frames) {
+        if (!body || body.length > 16384 ||
+            !/^[a-zA-Z0-9,=+-]+(;[A-Za-z0-9+/=]*)?$/.test(body)) continue;
+        const i = body.indexOf(';');
+        const keys = (i < 0 ? body : body.slice(0, i)).split(',');
+        if (!keys.every(k => /^[A-Za-z]=[a-zA-Z0-9+-]+$/.test(k)) ||
+            keys.some(k => k.startsWith('t=') && k !== 't=d') ||
+            keys.some(k => k.startsWith('a=') && !/^a=[tTpd]$/.test(k))) continue;
+        const header = keys.filter(k => !k.startsWith('q=')).concat('q=2').join(',');
+        await g.command(header + (i < 0 ? '' : body.slice(i)));
+      }
+    }).catch(() => {});
   },
 
   imageFileData(id, b64) {
