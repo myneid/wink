@@ -78,3 +78,14 @@ if (!process.argv[2]) {
   assert.strictEqual(previews[1].msg, 'Done ✓');
   assert.strictEqual(previews[1].id, 'clawchat/42/7');
 }
+
+if (!process.argv[2]) {
+  const key = 'A'.repeat(26);
+  const mail = 'state=done:id=elitemail:app=EliteMail:msg='+b64('Test')+':actions=archive,delete:reply='+key;
+  const notices = [];
+  PS.install(() => assert.fail('mail replaced status'), r => notices.push(r));
+  ctx.hterm.VT.OSC['7501'].call(vt, {args:[mail]});
+  assert.strictEqual(notices[0].mailReply, key);
+  for (const bad of [mail+'/', mail.replace('EliteMail','Other'), mail.replace('archive,delete','delete')])
+    assert.strictEqual(PS.parse(bad).mailReply, undefined);
+}

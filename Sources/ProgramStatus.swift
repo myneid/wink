@@ -15,6 +15,7 @@ import UserNotifications
 struct ProgramStatus: Equatable {
   enum State: String { case idle, working, done, blocked, error }
 
+  let mailReply: String?
   let route: String?
   let state: State
   let kind: String?     // blocked only: permission, question or auth
@@ -27,6 +28,7 @@ struct ProgramStatus: Equatable {
     guard let d = any as? [String: Any], let s = d["state"] as? String, let state = State(rawValue: s) else {
       return nil
     }
+    mailReply = d["mailReply"] as? String
     route = d["id"] as? String
     self.state = state
     kind = d["kind"] as? String
@@ -49,6 +51,7 @@ struct ProgramStatus: Equatable {
 
   /// "claude needs permission", "make finished", …
   var headline: String {
+    if mailReply != nil { return "EliteMail — New mail" }
     let who = app ?? "A program"
     switch state {
     case .blocked:
@@ -86,6 +89,7 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
 
   /// Call at launch, so a click on a notification that launched Wink lands.
   func install() {
+    MailActions.register()
     UNUserNotificationCenter.current().delegate = self
   }
 
@@ -98,6 +102,12 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   /// A click on a program status notification brings its tab forward.
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
+    if let key = response.notification.request.content.userInfo["mailReply"] as? String,
+       response.actionIdentifier == MailActions.archive || response.actionIdentifier == MailActions.delete {
+      MailActions.answer(key, response.actionIdentifier)
+      completionHandler()
+      return
+    }
     let id = response.notification.request.content.threadIdentifier
     let route = response.notification.request.content.userInfo["chatPane"] as? String
     DispatchQueue.main.async {
@@ -134,7 +144,7 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
   func report(_ status: ProgramStatus, tab: String, tabTitle: String, focused: Bool,
               bell: () -> (Bell, String?)?) {
     let now = ProcessInfo.processInfo.systemUptime
-    if !focused, now - (lastNotification[tab] ?? -.infinity) >= 3 {
+    if status.mailReply.flatMap(MailActions.socketPath) != nil || !focused && now - (lastNotification[tab] ?? -.infinity) >= 3 {
       lastNotification[tab] = now
       notify(status, tab: tab, tabTitle: tabTitle)
     }
@@ -142,6 +152,8 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
          idle: idleSeconds(), threshold: awaySeconds, elapsed: now - (lastRing[tab] ?? -.infinity)),
        let (bell, remote) = bell() {
       lastRing[tab] = now
+      if let key = status.mailReply, let text = status.message,
+         MailActions.ask(key, preview: text, bell: bell) { return }
       ring(status, bell: bell, host: remote)
     }
   }
@@ -222,7 +234,13 @@ final class ProgramStatusAlerts: NSObject, UNUserNotificationCenterDelegate {
       content.body = status.message ?? status.title ?? ""
       if status.state == .blocked || status.state == .error { content.sound = .default }
       content.threadIdentifier = self.identifier(tab)
-      center.add(UNNotificationRequest(identifier: self.identifier(tab), content: content, trigger: nil))
+      var identifier = self.identifier(tab)
+      if let key = status.mailReply, MailActions.socketPath(key) != nil {
+        content.categoryIdentifier = MailActions.category
+        content.userInfo["mailReply"] = key
+        identifier += "-" + key
+      }
+      center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
   }
 

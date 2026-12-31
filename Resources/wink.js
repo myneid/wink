@@ -187,6 +187,10 @@ const ProgramStatus = (() => {
       if (text === null) return null;
       r[key] = text;
     }
+    if (id === 'elitemail' && state === 'done' && r.app === 'EliteMail' && r.msg &&
+        pairs.actions === 'archive,delete' && /^[A-Z2-7]{26}$/.test(pairs.reply || '')) {
+      r.mailReply = pairs.reply;
+    }
     return r;
   }
 
@@ -286,6 +290,10 @@ const ProgramStatus = (() => {
       if (!r) return;
       // One-shot replies must not replace another app's status or collapse
       // consecutive done reports into one notification.
+      if (preview && r.mailReply) {
+        preview(r);
+        return;
+      }
       if (preview && r.app === 'ClawChat' && r.state === 'done' && r.msg &&
           /^clawchat(?:\/[0-9]{1,10}\/[0-9]{1,10})?$/.test(r.id)) {
         preview(r);
@@ -326,7 +334,7 @@ const ProgramStatus = (() => {
 // Wink shows the most urgent record on the tab and notifies (or rings the
 // tab's bell) from the native side.
 ProgramStatus.install((summary, notify) => _post('programStatus', {summary, notify}),
-  reply => _post('chatPreview', {reply}));
+  reply => _post(reply.mailReply ? 'mailPreview' : 'chatPreview', {reply}));
 
 // Native draws its own resize feedback (none), so hide hterm's overlay.
 hterm.Terminal.prototype.overlaySize = function() {};

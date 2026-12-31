@@ -169,6 +169,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, WKNa
       ProgramStatusAlerts.shared.reportTerminalBell(tab: tabID, tabTitle: terminalTitle) { [weak self] in
         self?.tabBell()
       }
+    case "mailPreview":
+      guard let mail = ProgramStatus(body["reply"]), mail.app == "EliteMail", mail.route == "elitemail",
+            mail.state == .done, mail.message != nil, mail.mailReply != nil else { break }
+      ProgramStatusAlerts.shared.report(mail, tab: tabID, tabTitle: terminalTitle,
+        focused: NSApp.isActive && window?.isKeyWindow == true) { [weak self] in self?.tabBell() }
     case "chatPreview":
       guard let reply = ProgramStatus(body["reply"]), reply.app == "ClawChat",
             reply.state == .done, reply.message != nil else { break }

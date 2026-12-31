@@ -548,3 +548,11 @@ Wink isn't affiliated with Blink Shell.
 Wink ships the app manager, not the plugins. Open **Apps → Manage Apps…** and choose **Install** under Official plugins. Wink fetches its [catalog](plugins/catalog.json) from GitHub and verifies the publisher’s signature before installation. Installed plugins remain available offline.
 
 The optional Spotify companion supports OAuth login, artwork, and Spotify Connect controls. A registered Spotify client ID is required. See [plugin setup and limitations](docs/plugins.md#bundled-spotify-example-experimental).
+
+### EliteMail notifications
+Local EliteMail can offer Archive and Delete (move to Trash) through its
+OSC 7501 extension. Both actions expire after five minutes and act on one
+message. Only the first response is accepted. With mobile rings enabled,
+an encrypted Bell and a form-capable `~/.local/bin/ring`, open the Blink
+notification to choose an action. The existing mobile delivery policy applies.
+Remote sessions without the matching local socket get ordinary alerts.
