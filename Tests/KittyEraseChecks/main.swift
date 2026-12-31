@@ -92,6 +92,26 @@ func check() {
     if (!g.dragPNG(rect.left+1, rect.top+1)?.startsWith("iVBOR")) throw Error("missing drag PNG");
     ph.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, clientX:rect.left+1, clientY:rect.top+1}));
     await new Promise(resolve => setTimeout(resolve, 100));
+
+    // tmux may repaint just the sidebar, leaving the divider untouched.
+    const cell = '\\u{10eeee}\\u0305\\u0305\\u20d5';
+    const row = () => t.screen_.rowsArray[0];
+    for (let cut = 2; cut < cell.length; cut++) {
+      t.interpret('\\x1b[H\\x1b[K\\x1b[31m' + cell.slice(0, cut));
+      t.interpret(cell.slice(cut) + cell.repeat(17) + '\\x1b[0m│ TCP');
+      const cells = row().querySelectorAll('.wink-placeholder');
+      if (cells.length !== 18 || [...cells].some(el => el.textContent !== cell))
+        throw Error('misplaced Kitty marks at split ' + cut);
+      t.interpret('\\r\\x1b[18X');
+      g.render();
+      if (row().textContent !== ' '.repeat(18) + '│ TCP' ||
+          g.phPool.some(el => el.style.display !== 'none'))
+        throw Error('sidebar erase left an image or shifted the divider');
+    }
+    t.interpret('\\x1b[1;' + t.screenSize.width + 'H' + cell.slice(0, 2));
+    t.interpret(cell.slice(2));
+    if (!row().textContent.endsWith(cell) || t.screen_.cursorPosition.row !== 0)
+      throw Error('last-column Kitty marks wrapped');
     return true;
     """, arguments: ["png": png], in: nil, in: .page) { result in
     switch result {

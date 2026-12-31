@@ -992,6 +992,32 @@ function colorToId(fg) {
 // get a two-cell one: most fonts lack U+10EEEE, and the fallback glyph is
 // wider than a cell, which would push the rest of the row out of line.
 (() => {
+  // A PTY read may end between a Kitty placeholder and its position
+  // marks. Keep the continuation in the original one-cell box: otherwise
+  // hterm inserts a separate span, or wraps it onto the next row.
+  const print = hterm.Terminal.prototype.print;
+  hterm.Terminal.prototype.print = function(str) {
+    if (str && DIACRITIC_INDEX.has(str.codePointAt(0))) {
+      const screen = this.screen_;
+      const node = screen.cursorNode_;
+      const afterCell = screen.cursorPosition.overflow ? 0 : 1;
+      if (screen.cursorOffset_ === afterCell && node?.classList?.contains('wink-placeholder')) {
+        let end = 0;
+        let remaining = 4 - Array.from(node.textContent).length;
+        for (const mark of str) {
+          if (remaining-- <= 0 || !DIACRITIC_INDEX.has(mark.codePointAt(0))) break;
+          end += mark.length;
+        }
+        if (end) {
+          node.textContent += str.slice(0, end);
+          str = str.slice(end);
+          if (!str) return;
+        }
+      }
+    }
+    return print.call(this, str);
+  };
+
   const split = hterm.TextAttributes.splitWidecharString;
   hterm.TextAttributes.splitWidecharString = function(str) {
     const tokens = split.apply(this, arguments);
